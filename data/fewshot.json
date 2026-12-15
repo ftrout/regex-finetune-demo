@@ -1,0 +1,26 @@
+[
+  {
+    "description": "exactly five digits",
+    "regex": "\\d{5}"
+  },
+  {
+    "description": "month and day, then a four-digit year, separated by -",
+    "regex": "\\d{1,2}-\\d{1,2}-\\d{4}"
+  },
+  {
+    "description": "plus sign, 1, then three groups of digits separated by spaces",
+    "regex": "\\+1 \\d{3} \\d{3} \\d{4}"
+  },
+  {
+    "description": "exactly six hexadecimal digits",
+    "regex": "[0-9A-Fa-f]{6}"
+  },
+  {
+    "description": "an email address with a local part, an at sign, a domain, and a suffix",
+    "regex": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+  },
+  {
+    "description": "an amount in Canadian dollars",
+    "regex": "CAD ?\\d+(?:\\.\\d{2})?"
+  }
+]

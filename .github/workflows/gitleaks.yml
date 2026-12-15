@@ -1,0 +1,49 @@
+name: gitleaks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan with gitleaks
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          asset="gitleaks_${version}_linux_x64.tar.gz"
+          checksums="gitleaks_${version}_checksums.txt"
+          # sha256 of gitleaks_8.30.1_linux_x64.tar.gz from the v8.30.1 release.
+          expected="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${version}"
+          work="${RUNNER_TEMP}/gitleaks"
+          mkdir -p "${work}"
+          curl -fsSL -o "${work}/${asset}" "${base}/${asset}"
+          curl -fsSL -o "${work}/${checksums}" "${base}/${checksums}"
+          (
+            cd "${work}"
+            match="$(awk -v file="${asset}" '$2 == file { print; found = 1 } END { if (!found) exit 1 }' "${checksums}")"
+            file_hash="${match%% *}"
+            if [ "${file_hash}" != "${expected}" ]; then
+              echo "Release checksums file does not match the pinned sha256 for ${asset}" >&2
+              exit 1
+            fi
+            printf '%s\n' "${match}" | sha256sum -c -
+            tar -xzf "${asset}" gitleaks
+          )
+          "${work}/gitleaks" version
+          "${work}/gitleaks" git "${GITHUB_WORKSPACE}" --redact --exit-code 1 --no-banner

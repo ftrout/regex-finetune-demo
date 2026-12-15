@@ -1,0 +1,96 @@
+# AGENTS.md
+
+Project rules for the offline regex fine-tuning demo. A new session should read this file first and continue from the status section.
+
+## Environment
+
+- Project root: `~/regex-finetune-demo`
+- Use the virtual environment at `.venv`. Do not install packages into the system Python.
+- Call the interpreter directly:
+
+```bash
+cd ~/regex-finetune-demo
+.venv/bin/python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```
+
+- Install or refresh dependencies with:
+
+```bash
+cd ~/regex-finetune-demo
+.venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+- PyTorch is installed from the CUDA 13.0 wheel index recorded in `requirements.txt`. After any reinstall, confirm CUDA is visible before training or evaluation.
+- If PyTorch cannot see the RTX 4090, stop and report that. Do not install or repair NVIDIA system packages.
+
+## GPU jobs
+
+- Run only one GPU job at a time. Training and model evaluation both use the RTX 4090.
+- Do not hand training or evaluation runs to parallel subagents. They would compete for the same card.
+- Before starting a GPU job, check that no other training or evaluation process from this project is running.
+- Long jobs run inside tmux and log to a file so they survive a dropped SSH connection. Example:
+
+```bash
+mkdir -p logs
+tmux new-session -d -s regex-eval 'cd ~/regex-finetune-demo && .venv/bin/python scripts/evaluate.py --model base --mode zero-shot >> logs/eval-base-zero-shot.log 2>&1'
+```
+
+- There is no display. Save every plot as a PNG file. Use the matplotlib Agg backend.
+
+## Data rules
+
+- Everyday examples are generated in this project. Academic examples come from NL-RX-Turk (`nicholaslocascio/deep-regex`) and StructuredRegex (`xiye17/StructuredRegex`).
+- Every kept example must compile with Python's `re` module, match all of its positive strings, and reject all of its negative strings. Failures are dropped and counted in `results/data_validation.json`.
+- Split by pattern group: every description of the same pattern stays on one side of the train/test split. Everyday groups use `pattern_id`. StructuredRegex groups use `problem_id`. NL-RX-Turk groups use the gold pattern.
+- The held-out test set is never used for training, few-shot prompt examples, or choosing the 1,000 and 3,000 example subsets.
+- The 1,000 and 3,000 example training subsets are nested samples of the training split only, taken by pattern group.
+- Write `data/train.jsonl`, `data/test.jsonl`, and `data/split_manifest.json` before any training. Do not reshuffle the split after evaluation has started.
+- Keep raw academic downloads under `data/raw`. Do not republish those datasets. License terms are recorded in the README.
+
+## Offline requirement
+
+- After the initial downloads (packages, datasets, base model), the demo must run with the server cut off from the internet.
+- Load models from local files only (`local_files_only=True`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`).
+- The base model lives in `models/base`. The fine-tuned adapter and the merged model live under `models/`.
+- The Gradio app binds to `127.0.0.1` only. Do not use Gradio's share option. Turn Gradio analytics off with `GRADIO_ANALYTICS_ENABLED=False`.
+- The merged model is saved in standard Hugging Face format so it can be copied to another machine.
+
+## Commands
+
+```bash
+cd ~/regex-finetune-demo
+
+# Data
+.venv/bin/python scripts/build_data.py
+
+# Base-model evaluation (one GPU job at a time)
+.venv/bin/python scripts/evaluate.py --model base --mode zero-shot
+.venv/bin/python scripts/evaluate.py --model base --mode few-shot
+
+# LoRA training, one run at a time
+.venv/bin/python scripts/train.py --train-size 1000
+.venv/bin/python scripts/train.py --train-size 3000
+.venv/bin/python scripts/train.py --train-size 6000
+
+# Fine-tuned evaluation
+.venv/bin/python scripts/evaluate.py --model lora-1000 --mode finetuned
+.venv/bin/python scripts/evaluate.py --model lora-3000 --mode finetuned
+.venv/bin/python scripts/evaluate.py --model lora-6000 --mode finetuned
+
+# Learning curve and merge
+.venv/bin/python scripts/plot_curve.py
+.venv/bin/python scripts/merge_model.py
+
+# Demo
+.venv/bin/python scripts/demo.py
+```
+
+## Status
+
+- Virtual environment is at `.venv`. PyTorch 2.11.0+cu128 sees the RTX 4090.
+- Base model is in `models/base` (`Qwen/Qwen3-4B-Instruct-2507`).
+- Data is built: 6049 training examples, 602 test examples. Validation counts are in `results/data_validation.json`.
+- Baseline evaluation finished. Zero-shot everyday all-correct rate is 0.336. Few-shot everyday all-correct rate is 0.414.
+- Fine-tuning is starting.
+- Demo has not been built.

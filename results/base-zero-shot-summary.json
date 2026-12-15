@@ -1,0 +1,40 @@
+{
+  "model": "base",
+  "mode": "zero-shot",
+  "n": 602,
+  "everyday": {
+    "n": 411,
+    "compile_rate": 1.0,
+    "all_correct_rate": 0.3357664233576642,
+    "mean_string_accuracy": 0.6957961611246283,
+    "timeouts": 0
+  },
+  "academic": {
+    "n": 191,
+    "compile_rate": 0.9947643979057592,
+    "all_correct_rate": 0.2198952879581152,
+    "mean_string_accuracy": 0.6899122111163996,
+    "timeouts": 0
+  },
+  "structured": {
+    "n": 107,
+    "compile_rate": 1.0,
+    "all_correct_rate": 0.2803738317757009,
+    "mean_string_accuracy": 0.7114839988671764,
+    "timeouts": 0
+  },
+  "nlrx": {
+    "n": 84,
+    "compile_rate": 0.9880952380952381,
+    "all_correct_rate": 0.14285714285714285,
+    "mean_string_accuracy": 0.6624338624338625,
+    "timeouts": 0
+  },
+  "overall": {
+    "n": 602,
+    "compile_rate": 0.9983388704318937,
+    "all_correct_rate": 0.29900332225913623,
+    "mean_string_accuracy": 0.6939293264874661,
+    "timeouts": 0
+  }
+}

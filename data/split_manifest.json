@@ -1,0 +1,30 @@
+{
+  "seed": 13,
+  "train": 6049,
+  "test": 602,
+  "everyday_validated": 4550,
+  "structured_validated": 2977,
+  "nlrx_validated": 933,
+  "academic_selected": 2101,
+  "academic_selected_by_source": {
+    "structured": 1168,
+    "nlrx": 933
+  },
+  "train_by_source": {
+    "everyday": 4139,
+    "structured": 1061,
+    "nlrx": 849
+  },
+  "test_by_source": {
+    "everyday": 411,
+    "structured": 107,
+    "nlrx": 84
+  },
+  "subset_sizes": {
+    "1000": 1000,
+    "3000": 3003,
+    "6000": 6001
+  },
+  "test_groups": 234,
+  "train_groups": 2361
+}
