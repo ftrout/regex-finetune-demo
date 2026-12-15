@@ -4,19 +4,17 @@ Project rules for the offline regex fine-tuning demo. A new session should read 
 
 ## Environment
 
-- Project root: `~/regex-finetune-demo`
+- Project root: the repository root (the folder that contains this file).
 - Use the virtual environment at `.venv`. Do not install packages into the system Python.
-- Call the interpreter directly:
+- Call the interpreter directly. Run from the repository root:
 
 ```bash
-cd ~/regex-finetune-demo
 .venv/bin/python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
-- Install or refresh dependencies with:
+- Install or refresh dependencies with these commands, run from the repository root:
 
 ```bash
-cd ~/regex-finetune-demo
 .venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
 .venv/bin/python -m pip install -r requirements.txt
 ```
@@ -29,11 +27,11 @@ cd ~/regex-finetune-demo
 - Run only one GPU job at a time. Training and model evaluation both use the RTX 4090.
 - Do not hand training or evaluation runs to parallel subagents. They would compete for the same card.
 - Before starting a GPU job, check that no other training or evaluation process from this project is running.
-- Long jobs run inside tmux and log to a file so they survive a dropped SSH connection. Example:
+- Long jobs run inside tmux and log to a file so they survive a dropped SSH connection. Example, run from the repository root:
 
 ```bash
 mkdir -p logs
-tmux new-session -d -s regex-eval 'cd ~/regex-finetune-demo && .venv/bin/python scripts/evaluate.py --model base --mode zero-shot >> logs/eval-base-zero-shot.log 2>&1'
+tmux new-session -d -s regex-eval '.venv/bin/python scripts/evaluate.py --model base --mode zero-shot >> logs/eval-base-zero-shot.log 2>&1'
 ```
 
 - There is no display. Save every plot as a PNG file. Use the matplotlib Agg backend.
@@ -58,9 +56,9 @@ tmux new-session -d -s regex-eval 'cd ~/regex-finetune-demo && .venv/bin/python 
 
 ## Commands
 
-```bash
-cd ~/regex-finetune-demo
+Run from the repository root:
 
+```bash
 # Data
 .venv/bin/python scripts/build_data.py
 
@@ -88,9 +86,9 @@ cd ~/regex-finetune-demo
 
 ## Status
 
-- Virtual environment is at `.venv`. PyTorch 2.11.0+cu128 sees the RTX 4090.
-- Base model is in `models/base` (`Qwen/Qwen3-4B-Instruct-2507`).
-- Data is built: 6049 training examples, 602 test examples. Validation counts are in `results/data_validation.json`.
+- Virtual environment is at `.venv`. PyTorch is `torch==2.13.0+cu130`, as pinned in `requirements.txt`.
+- Base model: `Qwen/Qwen3-4B-Instruct-2507`. `scripts/download_model.py` saves it to `models/base` locally. It is not committed.
+- Data: `scripts/build_data.py` builds the splits locally. They are not committed. The committed manifest `data/split_manifest.json` records 6049 training examples and 602 test examples, and validation counts are in `results/data_validation.json`.
 - Baseline evaluation finished. Zero-shot everyday all-correct rate is 0.336. Few-shot everyday all-correct rate is 0.414.
-- Fine-tuning is starting.
-- Demo has not been built.
+- Fine-tuning is done for 1,000, 3,000 and 6,000 examples. Aggregate results are committed in `results/lora-1000-finetuned-summary.json`, `results/lora-3000-finetuned-summary.json` and `results/lora-6000-finetuned-summary.json`.
+- The demo script exists at `scripts/demo.py`. It loads `models/base` and the merged model `models/regex-merged`, which `scripts/merge_model.py` creates from the `lora-6000` adapter.

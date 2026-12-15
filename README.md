@@ -4,32 +4,76 @@ An offline demo that fine-tunes a small language model to turn a plain-English d
 
 Base model: `Qwen/Qwen3-4B-Instruct-2507`, stored locally in `models/base`.
 
-## Rules
+## Quick start
 
-Read [AGENTS.md](AGENTS.md) first. In short:
+Training and evaluation need an NVIDIA GPU (see [Requirements](#requirements)). Before step 4, the NL-RX-Turk and StructuredRegex datasets must be in place (step 3); evaluating a fine-tune or running the demo also needs training and, for the demo, merging. The datasets are not included.
 
-- GPU jobs (training and evaluation) run on a GPU workstation only, one at a time.
-- Models, data and logs stay local.
-- The NL-RX-Turk and StructuredRegex datasets must never be republished. Do not commit raw downloads, derived splits, or per-example results from them.
+```bash
+# 1. Virtual environment and dependencies
+python3 -m venv .venv
+.venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
+.venv/bin/python -m pip install -r requirements.txt
+
+# 2. Base model (once, while online) -> models/base
+.venv/bin/python scripts/download_model.py
+
+# 3. Put the academic datasets in place (see "Downloads" below), then build the data
+.venv/bin/python scripts/build_data.py
+
+# 4. Evaluate the base model; fine-tuned evaluation needs the matching training run,
+#    and the demo needs the 6000-example adapter trained and merged
+.venv/bin/python scripts/evaluate.py --model base --mode zero-shot
+# .venv/bin/python scripts/train.py --train-size 6000
+# .venv/bin/python scripts/merge_model.py
+# .venv/bin/python scripts/demo.py
+```
+
+The full command list is under [Train and evaluate](#train-and-evaluate) and [Merge and demo](#merge-and-demo).
+
+## Requirements
+
+- An NVIDIA GPU with CUDA support. Training, evaluation and the demo load the model onto the GPU.
+- A CUDA 13 compatible NVIDIA driver. PyTorch is installed from the CUDA 13.0 wheel index (`torch==2.13.0+cu130`).
+- Python 3.14 in a virtual environment at `.venv`. The project was developed with Python 3.14, but no version is enforced. All packages are pinned in `requirements.txt`.
+
+## Results
+
+All runs were scored on the same held-out test set of 602 examples: 411 everyday and 191 academic. Each summary file also reports the two academic sources separately (`structured` and `nlrx`); "academic" combines them.
+
+- `compile_rate`: share of predicted regexes that compile with Python's `re`.
+- `all_correct_rate`: share of examples where the predicted regex matches every positive string and rejects every negative string.
+- `mean_string_accuracy`: average share of an example's strings that the predicted regex classifies correctly.
+
+| Run | Everyday compile | Everyday all-correct | Everyday mean string | Academic compile | Academic all-correct | Academic mean string | Source file |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Base zero-shot | 100.0% | 33.6% | 69.6% | 99.5% | 22.0% | 69.0% | `results/base-zero-shot-summary.json` |
+| Base few-shot | 100.0% | 41.4% | 73.3% | 98.4% | 18.8% | 68.0% | `results/base-few-shot-summary.json` |
+| LoRA 1k | 99.8% | 62.5% | 81.4% | 91.1% | 45.5% | 74.4% | `results/lora-1000-finetuned-summary.json` |
+| LoRA 3k | 100.0% | 69.8% | 85.3% | 83.2% | 49.2% | 70.9% | `results/lora-3000-finetuned-summary.json` |
+| LoRA 6k | 100.0% | 71.5% | 85.9% | 91.6% | 64.4% | 82.5% | `results/lora-6000-finetuned-summary.json` |
+
+Figures are the rates in each summary file multiplied by 100 and rounded to one decimal place.
+
+![Everyday all-correct rate against training size for the fine-tuned models, with the base zero-shot and few-shot scores as horizontal lines](results/learning_curve.png)
+
+The chart shows the everyday `all_correct_rate` of the fine-tuned models against training size, with the two base-model scores as reference lines.
 
 ## Setup
 
 Use the `.venv` virtual environment. Do not install into the system Python.
 
+Install the dependencies with the commands in step 1 of the [Quick start](#quick-start). Then check that PyTorch sees the GPU:
+
 ```bash
-.venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
-.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
-All packages in `requirements.txt` are pinned. Keep the `+cu130` tag on torch: the file adds `--extra-index-url https://download.pytorch.org/whl/cu130`, and without the tag pip can pick a different CUDA build from PyPI.
-
-If PyTorch cannot see the RTX 4090, stop and report that. Do not install or repair NVIDIA system packages.
+Keep the `+cu130` tag on torch: the file adds `--extra-index-url https://download.pytorch.org/whl/cu130`, and without the tag pip can pick a different CUDA build from PyPI.
 
 ### Downloads (once, while online)
 
 - Base model: `.venv/bin/python scripts/download_model.py` saves it to `models/base`.
-- Academic data: put the NL-RX-Turk files (`nicholaslocascio/deep-regex`) in `data/raw/nl-rx-turk/` (`src.txt`, `targ.txt`) and the StructuredRegex files (`xiye17/StructuredRegex`) in `data/raw/structured-regex/` (`train.tsv`, `dev.tsv`, `teste.tsv`, `testi.tsv`). There is no download script for these.
+- Academic data: put the NL-RX-Turk files (`nicholaslocascio/deep-regex`) in `data/raw/nl-rx-turk/` (`src.txt`, `targ.txt`) and the StructuredRegex files (`xiye17/StructuredRegex`) in `data/raw/structured-regex/` (`train.tsv`, `dev.tsv`, `teste.tsv`, `testi.tsv`). There is no download script for these. Get both datasets from their own sources under their own licenses; they are not included in this repository. `scripts/build_data.py` reads these files and stops if they are missing.
 
 After that, the demo is meant to run offline. Training, evaluation, merging and the demo load models with `local_files_only=True` and set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
 
@@ -46,7 +90,7 @@ After that, the demo is meant to run offline. Training, evaluation, merging and 
 
 ## Train and evaluate
 
-Run these on a GPU workstation, one GPU job at a time, inside tmux with output logged to `logs/`.
+Run training and evaluation on an NVIDIA GPU, one GPU job at a time.
 
 ```bash
 # Base-model baselines
@@ -89,8 +133,9 @@ The Gradio demo binds to `127.0.0.1:7860` with sharing and analytics off. Reach 
 | `regex_demo/` | Everyday data generator, dataset converters, prompt and extraction, matching and scoring |
 | `scripts/` | Data build, model download, training, evaluation, plotting, merge, demo |
 | `data/` | Few-shot set and split manifest (tracked); raw downloads and JSONL splits (ignored) |
-| `results/` | Validation counts, evaluation summaries and per-example predictions |
+| `results/` | Data-validation counts, one aggregate summary per evaluation run (`*-summary.json`: compile rate, all-correct rate and mean per-string accuracy by split), and the learning-curve chart. Per-example prediction files (`*-predictions.jsonl`) are written locally by evaluation but are gitignored and not committed. |
 | `models/`, `logs/` | Local only, ignored |
+| `AGENTS.md` | Working notes for coding agents (GPU job rules, data rules, offline requirement) |
 
 ## Dataset licensing
 
@@ -102,4 +147,4 @@ The code in this repository is under the MIT license. See [LICENSE](LICENSE). Th
 
 ## Tests
 
-There are no automated tests yet.
+There are no automated tests. CI runs a gitleaks secret scan only.
