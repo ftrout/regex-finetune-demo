@@ -9,8 +9,10 @@ Base model: `Qwen/Qwen3-4B-Instruct-2507`, stored locally in `models/base`.
 Training and evaluation need an NVIDIA GPU (see [Requirements](#requirements)). Before step 4, the NL-RX-Turk and StructuredRegex datasets must be in place (step 3); evaluating a fine-tune or running the demo also needs training and, for the demo, merging. The datasets are not included.
 
 ```bash
-# 1. Virtual environment and dependencies (install commands are under Setup below)
+# 1. Virtual environment and dependencies
 python3 -m venv .venv
+.venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
+.venv/bin/python -m pip install -r requirements.txt
 
 # 2. Base model (once, while online) -> models/base
 .venv/bin/python scripts/download_model.py
@@ -60,9 +62,9 @@ The chart shows the everyday `all_correct_rate` of the fine-tuned models against
 
 Use the `.venv` virtual environment. Do not install into the system Python.
 
+Install the dependencies with the commands in step 1 of the [Quick start](#quick-start). Then check that PyTorch sees the GPU:
+
 ```bash
-.venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
-.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
