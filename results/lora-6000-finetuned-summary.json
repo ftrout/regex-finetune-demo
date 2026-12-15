@@ -1,0 +1,40 @@
+{
+  "model": "lora-6000",
+  "mode": "finetuned",
+  "n": 602,
+  "everyday": {
+    "n": 411,
+    "compile_rate": 1.0,
+    "all_correct_rate": 0.7153284671532847,
+    "mean_string_accuracy": 0.8593538794268721,
+    "timeouts": 0
+  },
+  "academic": {
+    "n": 191,
+    "compile_rate": 0.9162303664921466,
+    "all_correct_rate": 0.643979057591623,
+    "mean_string_accuracy": 0.8245914643820403,
+    "timeouts": 0
+  },
+  "structured": {
+    "n": 107,
+    "compile_rate": 0.8691588785046729,
+    "all_correct_rate": 0.6074766355140186,
+    "mean_string_accuracy": 0.7752053242707448,
+    "timeouts": 0
+  },
+  "nlrx": {
+    "n": 84,
+    "compile_rate": 0.9761904761904762,
+    "all_correct_rate": 0.6904761904761905,
+    "mean_string_accuracy": 0.8875,
+    "timeouts": 0
+  },
+  "overall": {
+    "n": 602,
+    "compile_rate": 0.973421926910299,
+    "all_correct_rate": 0.6926910299003323,
+    "mean_string_accuracy": 0.8483246082083291,
+    "timeouts": 0
+  }
+}
