@@ -6,13 +6,11 @@ Base model: `Qwen/Qwen3-4B-Instruct-2507`, stored locally in `models/base`.
 
 ## Quick start
 
-Training and evaluation need an NVIDIA GPU (see [Requirements](#requirements)). The academic datasets are not included; see step 3.
+Training and evaluation need an NVIDIA GPU (see [Requirements](#requirements)). Before step 4, the NL-RX-Turk and StructuredRegex datasets must be in place (step 3); evaluating a fine-tune or running the demo also needs training and, for the demo, merging. The datasets are not included.
 
 ```bash
-# 1. Virtual environment and dependencies
+# 1. Virtual environment and dependencies (install commands are under Setup below)
 python3 -m venv .venv
-.venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
-.venv/bin/python -m pip install -r requirements.txt
 
 # 2. Base model (once, while online) -> models/base
 .venv/bin/python scripts/download_model.py
@@ -20,7 +18,8 @@ python3 -m venv .venv
 # 3. Put the academic datasets in place (see "Downloads" below), then build the data
 .venv/bin/python scripts/build_data.py
 
-# 4. Evaluate the base model, or train, merge and open the demo
+# 4. Evaluate the base model; fine-tuned evaluation needs the matching training run,
+#    and the demo needs the 6000-example adapter trained and merged
 .venv/bin/python scripts/evaluate.py --model base --mode zero-shot
 # .venv/bin/python scripts/train.py --train-size 6000
 # .venv/bin/python scripts/merge_model.py
@@ -33,7 +32,7 @@ The full command list is under [Train and evaluate](#train-and-evaluate) and [Me
 
 - An NVIDIA GPU with CUDA support. Training, evaluation and the demo load the model onto the GPU.
 - A CUDA 13 compatible NVIDIA driver. PyTorch is installed from the CUDA 13.0 wheel index (`torch==2.13.0+cu130`).
-- Python 3.14, as recorded in `requirements.txt`, in a virtual environment at `.venv`. All packages are pinned in `requirements.txt`.
+- Python 3.14 in a virtual environment at `.venv`. The project was developed with Python 3.14, but no version is enforced. All packages are pinned in `requirements.txt`.
 
 ## Results
 

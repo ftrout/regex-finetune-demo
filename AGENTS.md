@@ -4,19 +4,19 @@ Project rules for the offline regex fine-tuning demo. A new session should read 
 
 ## Environment
 
-- Project root: `~/regex-finetune-demo`
+- Project root: the repository root (the folder that contains this file).
 - Use the virtual environment at `.venv`. Do not install packages into the system Python.
 - Call the interpreter directly:
 
 ```bash
-cd ~/regex-finetune-demo
+cd <repository root>
 .venv/bin/python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
 
 - Install or refresh dependencies with:
 
 ```bash
-cd ~/regex-finetune-demo
+cd <repository root>
 .venv/bin/python -m pip install torch==2.13.0+cu130 --index-url https://download.pytorch.org/whl/cu130
 .venv/bin/python -m pip install -r requirements.txt
 ```
@@ -33,7 +33,7 @@ cd ~/regex-finetune-demo
 
 ```bash
 mkdir -p logs
-tmux new-session -d -s regex-eval 'cd ~/regex-finetune-demo && .venv/bin/python scripts/evaluate.py --model base --mode zero-shot >> logs/eval-base-zero-shot.log 2>&1'
+tmux new-session -d -s regex-eval 'cd <repository root> && .venv/bin/python scripts/evaluate.py --model base --mode zero-shot >> logs/eval-base-zero-shot.log 2>&1'
 ```
 
 - There is no display. Save every plot as a PNG file. Use the matplotlib Agg backend.
@@ -59,7 +59,7 @@ tmux new-session -d -s regex-eval 'cd ~/regex-finetune-demo && .venv/bin/python 
 ## Commands
 
 ```bash
-cd ~/regex-finetune-demo
+cd <repository root>
 
 # Data
 .venv/bin/python scripts/build_data.py
@@ -88,9 +88,9 @@ cd ~/regex-finetune-demo
 
 ## Status
 
-- Virtual environment is at `.venv`. PyTorch 2.11.0+cu128 sees the RTX 4090.
+- Virtual environment is at `.venv`. PyTorch is `torch==2.13.0+cu130`, as pinned in `requirements.txt`.
 - Base model is in `models/base` (`Qwen/Qwen3-4B-Instruct-2507`).
 - Data is built: 6049 training examples, 602 test examples. Validation counts are in `results/data_validation.json`.
 - Baseline evaluation finished. Zero-shot everyday all-correct rate is 0.336. Few-shot everyday all-correct rate is 0.414.
-- Fine-tuning is starting.
-- Demo has not been built.
+- Fine-tuning is done for 1,000, 3,000 and 6,000 examples. Aggregate results are committed in `results/lora-1000-finetuned-summary.json`, `results/lora-3000-finetuned-summary.json` and `results/lora-6000-finetuned-summary.json`.
+- The demo script exists at `scripts/demo.py`. It loads `models/base` and the merged model `models/regex-merged`, which `scripts/merge_model.py` creates from the `lora-6000` adapter.
