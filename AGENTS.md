@@ -38,19 +38,25 @@ tmux new-session -d -s regex-eval '.venv/bin/python scripts/evaluate.py --model 
 
 ## Data rules
 
+- There are two dataset versions:
+  - v2 (`data/v2`, `results/v2`, `models/v2`) is the default for every script.
+  - v1 (`data/`, `results/`, `models/`) is the original split, kept so its committed results can be rescored with `--dataset v1`.
+- `scripts/build_data.py` writes only v2. Never rebuild or edit the v1 files.
 - Everyday examples are generated in this project. Academic examples come from NL-RX-Turk (`nicholaslocascio/deep-regex`) and StructuredRegex (`xiye17/StructuredRegex`).
-- Every kept example must compile with Python's `re` module, match all of its positive strings, and reject all of its negative strings. Failures are dropped and counted in `results/data_validation.json`.
-- Split by pattern group: every description of the same pattern stays on one side of the train/test split. Everyday groups use `pattern_id`. StructuredRegex groups use `problem_id`. NL-RX-Turk groups use the gold pattern.
-- The held-out test set is never used for training, few-shot prompt examples, or choosing the 1,000 and 3,000 example subsets.
-- The 1,000 and 3,000 example training subsets are nested samples of the training split only, taken by pattern group.
-- Write `data/train.jsonl`, `data/test.jsonl`, and `data/split_manifest.json` before any training. Do not reshuffle the split after evaluation has started.
+- Every kept example must compile with Python's `re` module, match all of its positive strings, and reject all of its negative strings. Failures are dropped and counted in `results/v2/data_validation.json`.
+- Extra test strings come from small edits of an example's positives. They are labelled only by that source's ground truth: the gold regex for everyday, the DSL matcher for StructuredRegex, the BRICS matcher for NL-RX-Turk. Never label strings with a model's output.
+- A description with incompatible answers is dropped from every source.
+- Split by pattern group: every description of the same pattern stays on one side of the split. Everyday groups use `pattern_id`. StructuredRegex groups use `problem_id`. NL-RX-Turk groups use the gold pattern. Groups that share a description move together.
+- The held-out test set is never used for training, few-shot prompt examples, choosing the training subsets, or choosing settings. Use the dev split (`evaluate.py --split dev`, dev loss in training) for choices, and report results on test.
+- The 1,000, 3,000 and 6,000 example training subsets are nested samples of the training split only, taken by pattern group.
+- Write `data/v2/train.jsonl`, `dev.jsonl`, `test.jsonl` and `split_manifest.json` before any v2 training. Do not rebuild or reshuffle v2 after v2 evaluation has started; a change to the data after that point needs a new version.
 - Keep raw academic downloads under `data/raw`. Do not republish those datasets. License terms are recorded in the README.
 
 ## Offline requirement
 
 - After the initial downloads (packages, datasets, base model), the demo must run with the server cut off from the internet.
 - Load models from local files only (`local_files_only=True`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`).
-- The base model lives in `models/base`. The fine-tuned adapter and the merged model live under `models/`.
+- The base model lives in `models/base`. v2 adapters and the v2 merged model live under `models/v2/`; the v1 ones stay under `models/`.
 - The Gradio app binds to `127.0.0.1` only. Do not use Gradio's share option. Turn Gradio analytics off with `GRADIO_ANALYTICS_ENABLED=False`.
 - The merged model is saved in standard Hugging Face format so it can be copied to another machine.
 
@@ -58,8 +64,10 @@ tmux new-session -d -s regex-eval '.venv/bin/python scripts/evaluate.py --model 
 
 Run from the repository root:
 
+Commands use v2 unless `--dataset v1` is given.
+
 ```bash
-# Data
+# Data (v2 only)
 .venv/bin/python scripts/build_data.py
 
 # Base-model evaluation (one GPU job at a time)
@@ -83,8 +91,11 @@ Run from the repository root:
 # Score the merged model (GPU job)
 .venv/bin/python scripts/evaluate.py --model regex-merged --mode finetuned
 
+# Dev-split evaluation for choosing settings (GPU job)
+.venv/bin/python scripts/evaluate.py --model lora-1000 --mode finetuned --split dev
+
 # Rescore saved outputs after an extraction or scoring change (CPU only, not a GPU job)
-.venv/bin/python scripts/evaluate.py --model base --mode zero-shot --rescore
+.venv/bin/python scripts/evaluate.py --dataset v1 --model base --mode zero-shot --rescore
 
 # Unit tests (CPU only)
 .venv/bin/python -m unittest discover -s tests
@@ -97,7 +108,8 @@ Run from the repository root:
 
 - Virtual environment is at `.venv`. PyTorch is `torch==2.13.0+cu130`, as pinned in `requirements.txt`.
 - Base model: `Qwen/Qwen3-4B-Instruct-2507`. `scripts/download_model.py` saves it to `models/base` locally. It is not committed.
-- Data: `scripts/build_data.py` builds the splits locally. They are not committed. The committed manifest `data/split_manifest.json` records 6049 training examples and 602 test examples, and validation counts are in `results/data_validation.json`.
+- v1 data: the committed manifest `data/split_manifest.json` records 6049 training examples and 602 test examples, and validation counts are in `results/data_validation.json`. The v1 JSONL files exist only on the GPU server.
+- Everything below about runs and results is v1 until v2 runs exist.
 - Baseline evaluation finished. Zero-shot everyday all-correct rate is 0.336. Few-shot everyday all-correct rate is 0.414.
 - Fine-tuning is done for 1,000, 3,000 and 6,000 examples. Aggregate results are committed in `results/lora-1000-finetuned-summary.json`, `results/lora-3000-finetuned-summary.json` and `results/lora-6000-finetuned-summary.json`.
 - Evaluation and training code changed after those runs:
@@ -106,9 +118,14 @@ Run from the repository root:
   - Evaluation batches 32 prompts sorted by length and merges the adapter in memory.
   - `--limit` writes `-limitN` files.
   - Training defaults are now batch 16 x 1, no gradient checkpointing, and cosine schedule with 5% warmup.
-- The committed summaries predate these changes. Next steps:
-  1. Run `--rescore` for all five runs (needs the local prediction files and `data/test.jsonl`).
-  2. Update the README table and rerun `plot_curve.py`.
-  3. Score `regex-merged` on the GPU.
+- The committed v1 summaries predate these changes. Next steps:
+  1. Run `--dataset v1 --rescore` for all five runs (needs the local prediction files and `data/test.jsonl`).
+  2. Update the README table and rerun `plot_curve.py --dataset v1`.
+  3. Score `regex-merged` with `--dataset v1` on the GPU.
 - Retraining with the new defaults is optional and would replace the adapters. If you retrain, rerun every fine-tuned evaluation and the merge.
-- The demo script exists at `scripts/demo.py`. It loads `models/base` and the merged model `models/regex-merged`, which `scripts/merge_model.py` creates from the `lora-6000` adapter.
+- The demo script exists at `scripts/demo.py`. It loads `models/base` and a merged model, which `scripts/merge_model.py` creates from the `lora-6000` adapter. It defaults to `models/v2/regex-merged`; use `--dataset v1` for the existing `models/regex-merged`.
+- v2 code is in place. Nothing of v2 has run on real data yet: `build_data.py` was tested only on synthetic raw files, because the raw datasets are not in the repository. Next steps:
+  1. Run `scripts/build_data.py` on the server, then read `results/v2/data_validation.json`. Look at the drop counts and at `structured_literal_tokens`, which lists long `<...>` tokens; one that is often dropped may be a DSL class the converter should learn.
+  2. Commit `data/v2/split_manifest.json`, `data/v2/fewshot.json` and `results/v2/data_validation.json`.
+  3. Run the v2 baselines, the three trainings and their evaluations, `plot_curve.py`, the merge, and the merged-model evaluation, one GPU job at a time.
+  4. Replace the README results table with v2.

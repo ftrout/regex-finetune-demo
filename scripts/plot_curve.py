@@ -1,6 +1,8 @@
-"""Plot everyday test score against training size."""
+"""Plot test score against training size, for everyday and academic examples."""
 
+import argparse
 import json
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -9,55 +11,65 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "results"
+sys.path.insert(0, str(ROOT))
+
+from regex_demo.paths import add_dataset_argument, results_dir
+
+SIZES = [1000, 3000, 6000]
+PANELS = [("everyday", "Everyday"), ("academic", "Academic (StructuredRegex + NL-RX-Turk)")]
 
 
-def load_everyday(name):
-    """Return (all-correct rate, 95% interval or None) for the everyday split."""
-    path = RESULTS / f"{name}-summary.json"
-    data = json.loads(path.read_text(encoding="utf-8"))["everyday"]
+def load_split(results, name, split):
+    """Return (all-correct rate, 95% interval or None) for one split of a summary."""
+    data = json.loads((results / f"{name}-summary.json").read_text(encoding="utf-8"))[split]
     return data["all_correct_rate"], data.get("all_correct_ci95")
 
 
-def main():
-    sizes = [1000, 3000, 6000]
-    tuned = [load_everyday(f"lora-{size}-finetuned") for size in sizes]
+def draw_panel(ax, results, split, title):
+    tuned = [load_split(results, f"lora-{size}-finetuned", split) for size in SIZES]
     scores = [score for score, _ in tuned]
-    base, base_ci = load_everyday("base-zero-shot")
-    few, few_ci = load_everyday("base-few-shot")
-
-    fig, ax = plt.subplots(figsize=(7, 4.5))
     if all(ci is not None for _, ci in tuned):
         yerr = [[score - ci[0] for score, ci in tuned], [ci[1] - score for score, ci in tuned]]
-        ax.errorbar(sizes, scores, yerr=yerr, marker="o", capsize=4, color="tab:blue", label="fine-tuned (95% interval)")
+        ax.errorbar(SIZES, scores, yerr=yerr, marker="o", capsize=4, color="tab:blue", label="fine-tuned (95% interval)")
     else:
-        ax.plot(sizes, scores, marker="o", color="tab:blue", label="fine-tuned")
-    base_line = ax.axhline(base, linestyle="--", color="tab:gray", label="base zero-shot")
-    few_line = ax.axhline(few, linestyle=":", color="tab:orange", label="base few-shot")
-    for ci, line in [(base_ci, base_line), (few_ci, few_line)]:
+        ax.plot(SIZES, scores, marker="o", color="tab:blue", label="fine-tuned")
+    refs = {}
+    for name, style, color, label in [
+        ("base-zero-shot", "--", "tab:gray", "base zero-shot"),
+        ("base-few-shot", ":", "tab:orange", "base few-shot"),
+    ]:
+        score, ci = load_split(results, name, split)
+        ax.axhline(score, linestyle=style, color=color, label=label)
         if ci is not None:
-            ax.axhspan(ci[0], ci[1], color=line.get_color(), alpha=0.08, linewidth=0)
+            ax.axhspan(ci[0], ci[1], color=color, alpha=0.08, linewidth=0)
+        refs[name] = score
+    ax.set_title(title)
     ax.set_xlabel("Training examples")
-    ax.set_ylabel("Everyday all-correct rate")
-    ax.set_title("Test score against training size")
-    ax.set_xticks(sizes)
+    ax.set_xticks(SIZES)
     ax.set_ylim(0, 1)
-    ax.legend()
-    fig.tight_layout()
-    out = RESULTS / "learning_curve.png"
+    return {"scores": scores, "intervals": [ci for _, ci in tuned], **refs}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    add_dataset_argument(parser)
+    args = parser.parse_args()
+    results = results_dir(args.dataset)
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharey=True)
+    printed = {"dataset": args.dataset, "sizes": SIZES}
+    for ax, (split, title) in zip(axes, PANELS):
+        printed[split] = draw_panel(ax, results, split, title)
+    axes[0].set_ylabel("All-correct rate")
+    handles, labels = axes[0].get_legend_handles_labels()
+    # Below the panels, so it never covers a line or an interval band.
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels), frameon=False)
+    fig.suptitle("Test score against training size")
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    out = results / "learning_curve.png"
     fig.savefig(out, dpi=140)
     print(f"wrote {out}")
-    print(
-        json.dumps(
-            {
-                "sizes": sizes,
-                "scores": scores,
-                "intervals": [ci for _, ci in tuned],
-                "zero_shot": base,
-                "few_shot": few,
-            }
-        )
-    )
+    print(json.dumps(printed))
 
 
 if __name__ == "__main__":

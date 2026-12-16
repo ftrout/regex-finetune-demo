@@ -15,17 +15,17 @@ sys.path.insert(0, str(ROOT))
 from regex_demo.jsonl import load_jsonl, write_jsonl
 from regex_demo.matching import score_strings
 from regex_demo.metrics import build_summary
+from regex_demo.paths import BASE_MODEL, add_dataset_argument, data_dir, models_dir, results_dir
 from regex_demo.prompts import build_messages, extract_regex
 
-BASE = ROOT / "models" / "base"
-RESULTS = ROOT / "results"
+BASE = BASE_MODEL
 
 
-def resolve_model(name):
+def resolve_model(name, dataset):
     """Return (model_path, adapter_path). adapter_path is None for a full model."""
     if name == "base":
         return BASE, None
-    path = ROOT / "models" / name
+    path = models_dir(dataset) / name
     if not path.exists():
         raise SystemExit(f"missing model {path}")
     if (path / "adapter_config.json").exists():
@@ -136,7 +136,9 @@ def load_previous_outputs(path, test_rows):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="base", help="base, an adapter under models/, or a full model under models/")
+    parser.add_argument(
+        "--model", default="base", help="base, or an adapter or full model folder in the dataset's models folder"
+    )
     parser.add_argument("--mode", choices=["zero-shot", "few-shot", "finetuned"], required=True)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--max-new-tokens", type=int, default=192)
@@ -146,24 +148,39 @@ def main():
         default=True,
         help="merge a LoRA adapter into the base weights before generating (default: on)",
     )
-    parser.add_argument("--limit", type=int, default=0, help="score only the first N test examples")
+    parser.add_argument(
+        "--split",
+        choices=["test", "dev"],
+        default="test",
+        help="dev is for choosing settings; report results on test (v2 only has dev)",
+    )
+    parser.add_argument("--limit", type=int, default=0, help="score only the first N examples")
     parser.add_argument(
         "--rescore",
         action="store_true",
         help="skip generation: re-extract and rescore the raw outputs in the existing predictions file (CPU only)",
     )
+    add_dataset_argument(parser)
     args = parser.parse_args()
 
-    test_rows = load_jsonl(ROOT / "data" / "test.jsonl")
+    if args.dataset == "v1" and args.split == "dev":
+        raise SystemExit("v1 has no dev split; use --dataset v2 for dev evaluation")
+    split_path = data_dir(args.dataset) / f"{args.split}.jsonl"
+    if not split_path.exists():
+        raise SystemExit(f"missing {split_path}; build the {args.dataset} data first")
+    test_rows = load_jsonl(split_path)
     if args.limit:
         test_rows = test_rows[: args.limit]
 
+    results = results_dir(args.dataset)
     stem = f"{args.model}-{args.mode}"
+    if args.split != "test":
+        stem += f"-{args.split}"
     if args.limit:
         # Keep quick partial runs away from the full-run files.
         stem += f"-limit{args.limit}"
-    predictions_path = RESULTS / f"{stem}-predictions.jsonl"
-    summary_path = RESULTS / f"{stem}-summary.json"
+    predictions_path = results / f"{stem}-predictions.jsonl"
+    summary_path = results / f"{stem}-summary.json"
 
     if args.rescore:
         raw_outputs = load_previous_outputs(predictions_path, test_rows)
@@ -173,8 +190,8 @@ def main():
     else:
         fewshot = None
         if args.mode == "few-shot":
-            fewshot = json.loads((ROOT / "data" / "fewshot.json").read_text(encoding="utf-8"))
-        model_path, adapter = resolve_model(args.model)
+            fewshot = json.loads((data_dir(args.dataset) / "fewshot.json").read_text(encoding="utf-8"))
+        model_path, adapter = resolve_model(args.model, args.dataset)
         tokenizer, model = load_model(model_path, adapter, args.merge_adapter)
         prompts = [
             tokenizer.apply_chat_template(
@@ -195,11 +212,13 @@ def main():
     summary = {
         "model": args.model,
         "mode": args.mode,
+        "dataset": args.dataset,
+        "split": args.split,
         "n": len(records),
         **build_summary(records),
         "generation": generation,
     }
-    RESULTS.mkdir(parents=True, exist_ok=True)
+    results.mkdir(parents=True, exist_ok=True)
     write_jsonl(predictions_path, records)
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))

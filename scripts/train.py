@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from regex_demo.jsonl import load_jsonl
+from regex_demo.paths import BASE_MODEL, add_dataset_argument, data_dir, models_dir
 from regex_demo.training import (
     IGNORE_INDEX,
     accumulation_divisors,
@@ -26,7 +27,7 @@ from regex_demo.training import (
     optimizer_steps_per_epoch,
 )
 
-BASE = ROOT / "models" / "base"
+BASE = BASE_MODEL
 DEFAULT_SEED = 13
 
 
@@ -47,6 +48,23 @@ def collate(batch, pad_id):
     }
 
 
+def dev_loss(model, loader):
+    """Mean loss per answer token over the dev split."""
+    model.eval()
+    total = 0.0
+    tokens = 0
+    with torch.no_grad():
+        for batch in loader:
+            batch = {key: value.to(model.device) for key, value in batch.items()}
+            output = model(**batch)
+            # The model shifts labels by one, so the first position never counts.
+            count = int((batch["labels"][:, 1:] != IGNORE_INDEX).sum())
+            total += output.loss.item() * count
+            tokens += count
+    model.train()
+    return total / max(tokens, 1)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--train-size", type=int, required=True, choices=[1000, 3000, 6000])
@@ -64,20 +82,21 @@ def main():
         help="trade speed for memory; only needed if a larger batch runs out of GPU memory",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    add_dataset_argument(parser)
     parser.add_argument("--output", help="adapter folder name under models/ (default: lora-<size>, plus -seed<N> for a non-default seed)")
     args = parser.parse_args()
 
     name = args.output or (
         f"lora-{args.train_size}" if args.seed == DEFAULT_SEED else f"lora-{args.train_size}-seed{args.seed}"
     )
-    out = ROOT / "models" / name
+    out = models_dir(args.dataset) / name
 
     torch.manual_seed(args.seed)
     tokenizer = AutoTokenizer.from_pretrained(BASE, local_files_only=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    rows = load_jsonl(ROOT / "data" / f"train_{args.train_size}.jsonl")
+    rows = load_jsonl(data_dir(args.dataset) / f"train_{args.train_size}.jsonl")
     examples, truncated = encode_rows(tokenizer, rows, args.max_length)
     lengths = sorted(len(example["input_ids"]) for example in examples)
     print(
@@ -95,6 +114,18 @@ def main():
         generator=torch.Generator().manual_seed(args.seed),
         collate_fn=lambda batch: collate(batch, tokenizer.pad_token_id),
     )
+
+    dev_path = data_dir(args.dataset) / "dev.jsonl"
+    dev_loader = None
+    if dev_path.exists():
+        dev_examples, _ = encode_rows(tokenizer, load_jsonl(dev_path), args.max_length)
+        dev_loader = DataLoader(
+            dev_examples,
+            batch_size=args.batch_size,
+            shuffle=False,
+            collate_fn=lambda batch: collate(batch, tokenizer.pad_token_id),
+        )
+        print(f"dev split: {len(dev_examples)} examples", flush=True)
 
     model = AutoModelForCausalLM.from_pretrained(
         BASE,
@@ -137,6 +168,7 @@ def main():
 
     step = 0
     epoch_losses = []
+    dev_losses = []
     optimizer.zero_grad(set_to_none=True)
     for epoch in range(args.epochs):
         running = 0.0
@@ -161,7 +193,11 @@ def main():
                     )
         mean_loss = running / max(seen, 1)
         epoch_losses.append(mean_loss)
-        print(f"size {args.train_size} epoch {epoch + 1} mean loss {mean_loss:.4f}", flush=True)
+        message = f"size {args.train_size} epoch {epoch + 1} mean loss {mean_loss:.4f}"
+        if dev_loader is not None:
+            dev_losses.append(dev_loss(model, dev_loader))
+            message += f" dev loss {dev_losses[-1]:.4f}"
+        print(message, flush=True)
 
     out.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(out)
@@ -173,6 +209,7 @@ def main():
         "optimizer_steps": total_steps,
         "warmup_steps": warmup_steps,
         "epoch_mean_loss": epoch_losses,
+        "epoch_dev_loss": dev_losses,
     }
     (out / "train_config.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     print(f"saved adapter to {out}", flush=True)
