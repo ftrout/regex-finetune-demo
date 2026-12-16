@@ -4,49 +4,49 @@ import argparse
 import json
 import os
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
-import torch
-from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from regex_demo.jsonl import load_jsonl, write_jsonl
 from regex_demo.matching import score_strings
+from regex_demo.metrics import build_summary
 from regex_demo.prompts import build_messages, extract_regex
 
 BASE = ROOT / "models" / "base"
-
-
-def load_jsonl(path):
-    rows = []
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            rows.append(json.loads(line))
-    return rows
+RESULTS = ROOT / "results"
 
 
 def resolve_model(name):
+    """Return (model_path, adapter_path). adapter_path is None for a full model."""
     if name == "base":
         return BASE, None
-    adapter = ROOT / "models" / name
-    if not adapter.exists():
-        raise SystemExit(f"missing model {adapter}")
-    return BASE, adapter
+    path = ROOT / "models" / name
+    if not path.exists():
+        raise SystemExit(f"missing model {path}")
+    if (path / "adapter_config.json").exists():
+        return BASE, path
+    if (path / "config.json").exists():
+        # A full model, such as the merged model from merge_model.py.
+        return path, None
+    raise SystemExit(f"{path} is neither a LoRA adapter nor a Hugging Face model folder")
 
 
-def load_model(adapter):
-    tokenizer = AutoTokenizer.from_pretrained(BASE, local_files_only=True)
+def load_model(model_path, adapter, merge_adapter):
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"
     model = AutoModelForCausalLM.from_pretrained(
-        BASE,
+        model_path,
         local_files_only=True,
         dtype=torch.bfloat16,
         device_map="cuda",
@@ -54,11 +54,17 @@ def load_model(adapter):
     )
     if adapter is not None:
         model = PeftModel.from_pretrained(model, adapter, local_files_only=True)
+        if merge_adapter:
+            # Folding the LoRA weights in removes the extra adapter matmuls from every
+            # generated token. It is the same bf16 merge that merge_model.py saves.
+            model = model.merge_and_unload()
     model.eval()
     return tokenizer, model
 
 
-def generate_batch(tokenizer, model, prompts, max_new_tokens=192):
+def generate_batch(tokenizer, model, prompts, max_new_tokens):
+    import torch
+
     encoded = tokenizer(prompts, return_tensors="pt", padding=True).to(model.device)
     with torch.no_grad():
         output = model.generate(
@@ -74,81 +80,128 @@ def generate_batch(tokenizer, model, prompts, max_new_tokens=192):
     return texts
 
 
-def summarize(records, source_filter=None):
-    chosen = records if source_filter is None else [r for r in records if r["source"] in source_filter]
-    if not chosen:
-        return {"n": 0}
-    n = len(chosen)
-    return {
-        "n": n,
-        "compile_rate": sum(r["compiles"] for r in chosen) / n,
-        "all_correct_rate": sum(r["all_correct"] for r in chosen) / n,
-        "mean_string_accuracy": sum(r["string_accuracy"] for r in chosen) / n,
-        "timeouts": sum(r["timeouts"] for r in chosen),
-    }
+def generate_all(tokenizer, model, prompts, batch_size, max_new_tokens, label):
+    """Generate for every prompt, batching prompts of similar length together.
+
+    Sorting by token length cuts padding. The longest prompts go first, so an
+    out-of-memory error shows up at the start of the run rather than the end.
+    """
+    lengths = [len(tokenizer(prompt, add_special_tokens=False)["input_ids"]) for prompt in prompts]
+    order = sorted(range(len(prompts)), key=lambda index: -lengths[index])
+    outputs = [None] * len(prompts)
+    for start in range(0, len(order), batch_size):
+        chunk = order[start : start + batch_size]
+        texts = generate_batch(tokenizer, model, [prompts[index] for index in chunk], max_new_tokens)
+        for index, text in zip(chunk, texts):
+            outputs[index] = text
+        done = min(start + batch_size, len(order))
+        print(f"{label}: {done}/{len(order)}", flush=True)
+    return outputs
+
+
+def score_rows(test_rows, raw_outputs):
+    records = []
+    for row, raw in zip(test_rows, raw_outputs):
+        predicted = extract_regex(raw)
+        scored = score_strings(predicted, row["positives"], row["negatives"])
+        records.append(
+            {
+                "id": row["id"],
+                "group_id": row["group_id"],
+                "source": row["source"],
+                "category": row["category"],
+                "description": row["description"],
+                "gold": row["regex"],
+                "raw": raw,
+                "predicted": predicted,
+                **scored,
+            }
+        )
+    return records
+
+
+def load_previous_outputs(path, test_rows):
+    """Raw model outputs from an earlier run, in test-set order."""
+    if not path.exists():
+        raise SystemExit(f"--rescore needs {path}; run the evaluation once first")
+    previous = {record["id"]: record["raw"] for record in load_jsonl(path)}
+    missing = [row["id"] for row in test_rows if row["id"] not in previous]
+    if missing:
+        raise SystemExit(
+            f"{path} has no output for {len(missing)} test examples (first: {missing[0]}). "
+            "It was made from a different test set or --limit; rerun the evaluation instead."
+        )
+    return [previous[row["id"]] for row in test_rows]
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="base")
+    parser.add_argument("--model", default="base", help="base, an adapter under models/, or a full model under models/")
     parser.add_argument("--mode", choices=["zero-shot", "few-shot", "finetuned"], required=True)
-    parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--max-new-tokens", type=int, default=192)
+    parser.add_argument(
+        "--merge-adapter",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="merge a LoRA adapter into the base weights before generating (default: on)",
+    )
+    parser.add_argument("--limit", type=int, default=0, help="score only the first N test examples")
+    parser.add_argument(
+        "--rescore",
+        action="store_true",
+        help="skip generation: re-extract and rescore the raw outputs in the existing predictions file (CPU only)",
+    )
     args = parser.parse_args()
 
     test_rows = load_jsonl(ROOT / "data" / "test.jsonl")
     if args.limit:
         test_rows = test_rows[: args.limit]
-    fewshot = None
-    if args.mode == "few-shot":
-        fewshot = json.loads((ROOT / "data" / "fewshot.json").read_text(encoding="utf-8"))
 
-    base_path, adapter = resolve_model(args.model)
-    tokenizer, model = load_model(adapter)
+    stem = f"{args.model}-{args.mode}"
+    if args.limit:
+        # Keep quick partial runs away from the full-run files.
+        stem += f"-limit{args.limit}"
+    predictions_path = RESULTS / f"{stem}-predictions.jsonl"
+    summary_path = RESULTS / f"{stem}-summary.json"
 
-    records = []
-    batch_size = args.batch_size
-    for start in range(0, len(test_rows), batch_size):
-        batch = test_rows[start : start + batch_size]
-        prompts = []
-        for row in batch:
-            messages = build_messages(row["description"], fewshot=fewshot)
-            prompts.append(tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True))
-        outputs = generate_batch(tokenizer, model, prompts)
-        for row, raw in zip(batch, outputs):
-            predicted = extract_regex(raw)
-            scored = score_strings(predicted, row["positives"], row["negatives"])
-            records.append(
-                {
-                    "id": row["id"],
-                    "source": row["source"],
-                    "description": row["description"],
-                    "gold": row["regex"],
-                    "raw": raw,
-                    "predicted": predicted,
-                    **scored,
-                }
+    if args.rescore:
+        raw_outputs = load_previous_outputs(predictions_path, test_rows)
+        generation = None
+        if summary_path.exists():
+            generation = json.loads(summary_path.read_text(encoding="utf-8")).get("generation")
+    else:
+        fewshot = None
+        if args.mode == "few-shot":
+            fewshot = json.loads((ROOT / "data" / "fewshot.json").read_text(encoding="utf-8"))
+        model_path, adapter = resolve_model(args.model)
+        tokenizer, model = load_model(model_path, adapter, args.merge_adapter)
+        prompts = [
+            tokenizer.apply_chat_template(
+                build_messages(row["description"], fewshot=fewshot), tokenize=False, add_generation_prompt=True
             )
-        done = min(start + batch_size, len(test_rows))
-        print(f"{args.model} {args.mode}: {done}/{len(test_rows)}", flush=True)
+            for row in test_rows
+        ]
+        raw_outputs = generate_all(
+            tokenizer, model, prompts, args.batch_size, args.max_new_tokens, f"{args.model} {args.mode}"
+        )
+        generation = {
+            "batch_size": args.batch_size,
+            "max_new_tokens": args.max_new_tokens,
+            "merged_adapter": adapter is not None and args.merge_adapter,
+        }
 
+    records = score_rows(test_rows, raw_outputs)
     summary = {
         "model": args.model,
         "mode": args.mode,
         "n": len(records),
-        "everyday": summarize(records, {"everyday"}),
-        "academic": summarize(records, {"structured", "nlrx"}),
-        "structured": summarize(records, {"structured"}),
-        "nlrx": summarize(records, {"nlrx"}),
-        "overall": summarize(records),
+        **build_summary(records),
+        "generation": generation,
     }
-    out_dir = ROOT / "results"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{args.model}-{args.mode}"
-    with (out_dir / f"{stem}-predictions.jsonl").open("w", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    (out_dir / f"{stem}-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    write_jsonl(predictions_path, records)
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
 

@@ -1,0 +1,84 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from regex_demo.training import (
+    IGNORE_INDEX,
+    accumulation_divisors,
+    encode_example,
+    lr_factor,
+    optimizer_steps_per_epoch,
+)
+
+
+class CharTokenizer:
+    """One token per character, plus a single id for the end-of-sequence marker."""
+
+    eos_token = "<eos>"
+    EOS_ID = 0
+
+    def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+        text = "".join(f"[{m['role']}]{m['content']}\n" for m in messages)
+        return text + ("[assistant]" if add_generation_prompt else "")
+
+    def __call__(self, text, add_special_tokens=False):
+        ids = []
+        while text:
+            if text.startswith(self.eos_token):
+                ids.append(self.EOS_ID)
+                text = text[len(self.eos_token) :]
+            else:
+                ids.append(ord(text[0]))
+                text = text[1:]
+        return {"input_ids": ids}
+
+
+class EncodeTest(unittest.TestCase):
+    def test_only_answer_tokens_have_labels(self):
+        tokenizer = CharTokenizer()
+        example, truncated = encode_example(tokenizer, "five digits", r"\d{5}", max_length=1000)
+        self.assertFalse(truncated)
+        labelled = [label for label in example["labels"] if label != IGNORE_INDEX]
+        self.assertEqual(labelled, [ord(c) for c in r"\d{5}"] + [CharTokenizer.EOS_ID])
+        # The labelled tokens are the tail of the input.
+        self.assertEqual(example["input_ids"][-len(labelled) :], labelled)
+        self.assertEqual(len(example["input_ids"]), len(example["labels"]))
+
+    def test_truncation_is_reported(self):
+        example, truncated = encode_example(CharTokenizer(), "five digits", r"\d{5}", max_length=20)
+        self.assertTrue(truncated)
+        self.assertEqual(len(example["input_ids"]), 20)
+        self.assertEqual(len(example["labels"]), 20)
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_divisors(self):
+        self.assertEqual(accumulation_divisors(6, 4), [4, 4, 4, 4, 2, 2])
+        self.assertEqual(accumulation_divisors(3, 1), [1, 1, 1])
+        self.assertEqual(accumulation_divisors(8, 4), [4] * 8)
+        self.assertEqual(optimizer_steps_per_epoch(6, 4), 2)
+
+    def test_constant(self):
+        self.assertEqual(lr_factor(500, 10, 100, "constant"), 1.0)
+
+    def test_cosine_warmup_then_decay(self):
+        factors = [lr_factor(step, 10, 100, "cosine") for step in range(100)]
+        self.assertAlmostEqual(factors[0], 0.1)
+        self.assertAlmostEqual(factors[9], 1.0)
+        self.assertAlmostEqual(factors[10], 1.0)
+        self.assertTrue(all(a >= b for a, b in zip(factors[10:], factors[11:])))
+        self.assertGreater(factors[-1], 0.0)
+        self.assertLess(factors[-1], 0.01)
+
+    def test_cosine_without_warmup(self):
+        self.assertAlmostEqual(lr_factor(0, 0, 100, "cosine"), 1.0)
+
+    def test_unknown_schedule(self):
+        with self.assertRaises(ValueError):
+            lr_factor(0, 0, 10, "linear")
+
+
+if __name__ == "__main__":
+    unittest.main()

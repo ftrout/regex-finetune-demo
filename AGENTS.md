@@ -80,6 +80,15 @@ Run from the repository root:
 .venv/bin/python scripts/plot_curve.py
 .venv/bin/python scripts/merge_model.py
 
+# Score the merged model (GPU job)
+.venv/bin/python scripts/evaluate.py --model regex-merged --mode finetuned
+
+# Rescore saved outputs after an extraction or scoring change (CPU only, not a GPU job)
+.venv/bin/python scripts/evaluate.py --model base --mode zero-shot --rescore
+
+# Unit tests (CPU only)
+.venv/bin/python -m unittest discover -s tests
+
 # Demo
 .venv/bin/python scripts/demo.py
 ```
@@ -91,4 +100,15 @@ Run from the repository root:
 - Data: `scripts/build_data.py` builds the splits locally. They are not committed. The committed manifest `data/split_manifest.json` records 6049 training examples and 602 test examples, and validation counts are in `results/data_validation.json`.
 - Baseline evaluation finished. Zero-shot everyday all-correct rate is 0.336. Few-shot everyday all-correct rate is 0.414.
 - Fine-tuning is done for 1,000, 3,000 and 6,000 examples. Aggregate results are committed in `results/lora-1000-finetuned-summary.json`, `results/lora-3000-finetuned-summary.json` and `results/lora-6000-finetuned-summary.json`.
+- Evaluation and training code changed after those runs:
+  - `extract_regex` now removes `r"..."` and `Regex:` wrappers, and `compiles()` no longer crashes on huge repeat counts.
+  - Summaries now carry `all_correct_ci95` (group bootstrap) and `everyday_by_category`.
+  - Evaluation batches 32 prompts sorted by length and merges the adapter in memory.
+  - `--limit` writes `-limitN` files.
+  - Training defaults are now batch 16 x 1, no gradient checkpointing, and cosine schedule with 5% warmup.
+- The committed summaries predate these changes. Next steps:
+  1. Run `--rescore` for all five runs (needs the local prediction files and `data/test.jsonl`).
+  2. Update the README table and rerun `plot_curve.py`.
+  3. Score `regex-merged` on the GPU.
+- Retraining with the new defaults is optional and would replace the adapters. If you retrain, rerun every fine-tuned evaluation and the merge.
 - The demo script exists at `scripts/demo.py`. It loads `models/base` and the merged model `models/regex-merged`, which `scripts/merge_model.py` creates from the `lora-6000` adapter.

@@ -43,6 +43,9 @@ All runs were scored on the same held-out test set of 602 examples: 411 everyday
 - `compile_rate`: share of predicted regexes that compile with Python's `re`.
 - `all_correct_rate`: share of examples where the predicted regex matches every positive string and rejects every negative string.
 - `mean_string_accuracy`: average share of an example's strings that the predicted regex classifies correctly.
+- `all_correct_ci95`: a 95% bootstrap interval for `all_correct_rate`. It resamples whole pattern groups, because descriptions of the same pattern share their test strings. With 84 NL-RX-Turk examples an interval is about ±10 points wide, so small differences between runs may be noise.
+
+The figures below were produced before the regex extraction fix and the confidence intervals were added. Run `scripts/evaluate.py --rescore` for each run to update the summary files from the saved model outputs (see [Train and evaluate](#train-and-evaluate)).
 
 | Run | Everyday compile | Everyday all-correct | Everyday mean string | Academic compile | Academic all-correct | Academic mean string | Source file |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -97,7 +100,7 @@ Run training and evaluation on an NVIDIA GPU, one GPU job at a time.
 .venv/bin/python scripts/evaluate.py --model base --mode zero-shot
 .venv/bin/python scripts/evaluate.py --model base --mode few-shot
 
-# LoRA training (r=16, alpha=32, 3 epochs by default)
+# LoRA training (r=16, alpha=32, 3 epochs, batch 16, cosine schedule by default)
 .venv/bin/python scripts/train.py --train-size 1000
 .venv/bin/python scripts/train.py --train-size 3000
 .venv/bin/python scripts/train.py --train-size 6000
@@ -109,11 +112,37 @@ Run training and evaluation on an NVIDIA GPU, one GPU job at a time.
 
 # Learning curve
 .venv/bin/python scripts/plot_curve.py
+
+# Score the merged model the demo serves (after merge_model.py)
+.venv/bin/python scripts/evaluate.py --model regex-merged --mode finetuned
+
+# Re-extract and rescore saved model outputs, CPU only, no generation
+.venv/bin/python scripts/evaluate.py --model lora-6000 --mode finetuned --rescore
 ```
 
 Training and evaluation share the same prompt (`regex_demo/prompts.py`): a system message asking for only the regex, then `Description: ...`. Few-shot mode adds the six examples from `data/fewshot.json`.
 
-Evaluation scores each predicted regex against the example's positive and negative strings with a full-string match and a 0.25 s timeout per string. It reports the compile rate, the all-correct rate (every string right) and the mean per-string accuracy, split into everyday, academic, StructuredRegex and NL-RX-Turk. Each run writes `results/<model>-<mode>-predictions.jsonl` and `results/<model>-<mode>-summary.json`. `plot_curve.py` reads the summaries and writes `results/learning_curve.png`.
+Training:
+
+- Each example is tokenized once. The prompt and the answer are tokenized separately, and only the answer tokens carry a loss.
+- The default micro-batch is 16 with no gradient accumulation and no gradient checkpointing. That is the same effective batch as the earlier 4 x 4 runs. If it runs out of GPU memory, add `--gradient-checkpointing`, or use `--batch-size 8 --grad-accum 2`.
+- The learning rate warms up over the first 5% of steps and then follows a cosine decay (`--schedule constant` turns this off).
+- `--seed N` trains a repeat run into `models/lora-<size>-seed<N>`.
+- Each adapter folder gets a `train_config.json` with the arguments, step counts and per-epoch losses.
+- The earlier runs used `--batch-size 4 --grad-accum 4 --schedule constant --gradient-checkpointing`. Their last accumulation window was also scaled down; that is now fixed.
+
+Evaluation:
+
+- Each predicted regex is scored against the example's positive and negative strings, with a full-string match and a 0.25 s timeout per string.
+- It reports the compile rate, the all-correct rate (every string right) with its 95% interval, and the mean per-string accuracy. These are split into everyday, academic, StructuredRegex and NL-RX-Turk, plus the everyday all-correct rate per category.
+- Prompts are generated in batches of 32 (`--batch-size`), sorted by length.
+- A LoRA adapter is merged into the base weights in memory before generation (`--no-merge-adapter` keeps it separate).
+- Batched bf16 generation can change a small number of greedy outputs compared with the earlier batch size of 4.
+- `--model` takes `base`, an adapter folder under `models/`, or a full model folder such as `regex-merged`.
+- Each run writes `results/<model>-<mode>-predictions.jsonl` and `results/<model>-<mode>-summary.json`. A `--limit N` run writes to `<model>-<mode>-limitN-*` instead, so a quick check never overwrites a full result.
+- `--rescore` skips the model: it re-extracts the regex from each saved raw output and scores it again. Use it after a change to extraction or scoring.
+
+`plot_curve.py` reads the summaries and writes `results/learning_curve.png`, with interval bars when the summaries have them.
 
 ## Merge and demo
 
@@ -130,8 +159,9 @@ The Gradio demo binds to `127.0.0.1:7860` with sharing and analytics off. Reach 
 
 | Path | Contents |
 | --- | --- |
-| `regex_demo/` | Everyday data generator, dataset converters, prompt and extraction, matching and scoring |
+| `regex_demo/` | Everyday data generator, dataset converters, prompt and extraction, matching and scoring, summary statistics, training helpers |
 | `scripts/` | Data build, model download, training, evaluation, plotting, merge, demo |
+| `tests/` | Unit tests for extraction, scoring, summary statistics and training helpers (CPU only) |
 | `data/` | Few-shot set and split manifest (tracked); raw downloads and JSONL splits (ignored) |
 | `results/` | Data-validation counts, one aggregate summary per evaluation run (`*-summary.json`: compile rate, all-correct rate and mean per-string accuracy by split), and the learning-curve chart. Per-example prediction files (`*-predictions.jsonl`) are written locally by evaluation but are gitignored and not committed. |
 | `models/`, `logs/` | Local only, ignored |
@@ -147,4 +177,10 @@ The code in this repository is under the MIT license. See [LICENSE](LICENSE). Th
 
 ## Tests
 
-There are no automated tests. CI runs a gitleaks secret scan only.
+Unit tests cover regex extraction, scoring, the confidence intervals and the training helpers. They need no GPU, model or dataset. Run them from the repository root:
+
+```bash
+.venv/bin/python -m unittest discover -s tests
+```
+
+CI runs a gitleaks secret scan only.

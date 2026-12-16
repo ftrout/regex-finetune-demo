@@ -12,3 +12,5 @@ wandb/
 
 # Local dataset files (keep out of git)
 results/*-predictions.jsonl
+# Quick partial runs from evaluate.py --limit
+results/*-limit*-summary.json
