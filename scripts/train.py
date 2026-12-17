@@ -97,15 +97,30 @@ def main():
         tokenizer.pad_token = tokenizer.eos_token
 
     rows = load_jsonl(data_dir(args.dataset) / f"train_{args.train_size}.jsonl")
-    examples, truncated = encode_rows(tokenizer, rows, args.max_length)
+    examples, truncated, dropped = encode_rows(tokenizer, rows, args.max_length)
+    if not examples:
+        raise SystemExit(
+            f"no examples fit in --max-length {args.max_length}; "
+            f"dropped {dropped} whose answer and EOS did not fit"
+        )
     lengths = sorted(len(example["input_ids"]) for example in examples)
     print(
         f"{len(examples)} examples, tokens median {lengths[len(lengths) // 2]} max {lengths[-1]}, "
-        f"truncated {truncated}",
+        f"left-truncated {truncated}, dropped {dropped}",
         flush=True,
     )
     if truncated:
-        print(f"warning: {truncated} examples were cut at --max-length {args.max_length}", flush=True)
+        print(
+            f"warning: {truncated} prompts were left-truncated so the answer and EOS fit "
+            f"in --max-length {args.max_length}",
+            flush=True,
+        )
+    if dropped:
+        print(
+            f"warning: {dropped} examples were dropped because the answer and EOS exceed "
+            f"--max-length {args.max_length}",
+            flush=True,
+        )
 
     loader = DataLoader(
         examples,
@@ -118,14 +133,15 @@ def main():
     dev_path = data_dir(args.dataset) / "dev.jsonl"
     dev_loader = None
     if dev_path.exists():
-        dev_examples, _ = encode_rows(tokenizer, load_jsonl(dev_path), args.max_length)
-        dev_loader = DataLoader(
-            dev_examples,
-            batch_size=args.batch_size,
-            shuffle=False,
-            collate_fn=lambda batch: collate(batch, tokenizer.pad_token_id),
-        )
-        print(f"dev split: {len(dev_examples)} examples", flush=True)
+        dev_examples, _, dev_dropped = encode_rows(tokenizer, load_jsonl(dev_path), args.max_length)
+        if dev_examples:
+            dev_loader = DataLoader(
+                dev_examples,
+                batch_size=args.batch_size,
+                shuffle=False,
+                collate_fn=lambda batch: collate(batch, tokenizer.pad_token_id),
+            )
+        print(f"dev split: {len(dev_examples)} examples, dropped {dev_dropped}", flush=True)
 
     model = AutoModelForCausalLM.from_pretrained(
         BASE,
@@ -206,6 +222,7 @@ def main():
         "args": vars(args),
         "examples": len(examples),
         "truncated": truncated,
+        "dropped": dropped,
         "optimizer_steps": total_steps,
         "warmup_steps": warmup_steps,
         "epoch_mean_loss": epoch_losses,

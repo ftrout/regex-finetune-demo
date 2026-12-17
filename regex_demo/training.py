@@ -13,27 +13,39 @@ def encode_example(tokenizer, description, regex, max_length):
     The prompt and the answer are tokenized separately and joined, so the label mask
     always lines up with the prompt boundary, and the prompt tokens are exactly the
     ones the model sees at generation time.
-    Returns (example, truncated).
+
+    Returns (example, truncated). example is None when the answer and its EOS token
+    do not fit in max_length; that row must be dropped. A too-long prompt is cut
+    from the left so the answer and EOS stay intact.
     """
     messages = build_messages(description)
     prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     prompt_ids = list(tokenizer(prompt, add_special_tokens=False)["input_ids"])
     answer_ids = list(tokenizer(regex + tokenizer.eos_token, add_special_tokens=False)["input_ids"])
+    if len(answer_ids) > max_length:
+        return None, True
     input_ids = prompt_ids + answer_ids
     labels = [IGNORE_INDEX] * len(prompt_ids) + answer_ids
     truncated = len(input_ids) > max_length
-    return {"input_ids": input_ids[:max_length], "labels": labels[:max_length]}, truncated
+    if truncated:
+        input_ids = input_ids[-max_length:]
+        labels = labels[-max_length:]
+    return {"input_ids": input_ids, "labels": labels}, truncated
 
 
 def encode_rows(tokenizer, rows, max_length):
-    """Encode every row once. Returns (examples, number truncated)."""
+    """Encode every row that fits. Returns (examples, left-truncated count, dropped count)."""
     examples = []
     truncated = 0
+    dropped = 0
     for row in rows:
         example, cut = encode_example(tokenizer, row["description"], row["regex"], max_length)
+        if example is None:
+            dropped += 1
+            continue
         examples.append(example)
         truncated += int(cut)
-    return examples, truncated
+    return examples, truncated, dropped
 
 
 def accumulation_divisors(num_batches, grad_accum):

@@ -96,7 +96,7 @@ def load_structured(drops, token_stats):
                 continue
             try:
                 tree = parse_spec(spec)
-            except Exception:
+            except (ValueError, RecursionError):
                 drops["parse_failed"] += 1
                 continue
             tokens = literal_tokens(tree)
@@ -107,7 +107,7 @@ def load_structured(drops, token_stats):
             except UnsupportedSpec as error:
                 drops[f"unsupported_{error.reason}"] += 1
                 continue
-            except Exception:
+            except (ValueError, RecursionError):
                 drops["convert_failed"] += 1
                 continue
             row = {
@@ -206,7 +206,7 @@ def load_nlrx(drops, target_rows):
         try:
             node = parse_pattern(pattern)
             converted = convert_pattern(pattern)
-        except Exception:
+        except (ValueError, RecursionError):
             drops["convert_failed"] += len(members)
             continue
         made, reason = make_nlrx_examples(node, rng)

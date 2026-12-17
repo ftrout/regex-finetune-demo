@@ -8,6 +8,7 @@ from regex_demo.training import (
     IGNORE_INDEX,
     accumulation_divisors,
     encode_example,
+    encode_rows,
     lr_factor,
     optimizer_steps_per_epoch,
 )
@@ -51,6 +52,27 @@ class EncodeTest(unittest.TestCase):
         self.assertTrue(truncated)
         self.assertEqual(len(example["input_ids"]), 20)
         self.assertEqual(len(example["labels"]), 20)
+
+    def test_truncation_keeps_the_answer_and_eos(self):
+        tokenizer = CharTokenizer()
+        example, truncated = encode_example(tokenizer, "five digits", r"\d{5}", max_length=20)
+        self.assertTrue(truncated)
+        answer = [ord(c) for c in r"\d{5}"] + [CharTokenizer.EOS_ID]
+        labelled = [label for label in example["labels"] if label != IGNORE_INDEX]
+        self.assertEqual(labelled, answer)
+        self.assertEqual(example["input_ids"][-len(answer) :], answer)
+        self.assertEqual(example["input_ids"][-1], CharTokenizer.EOS_ID)
+        self.assertEqual(example["labels"][-1], CharTokenizer.EOS_ID)
+
+    def test_answer_that_does_not_fit_is_dropped(self):
+        example, truncated = encode_example(CharTokenizer(), "five digits", r"\d{5}", max_length=3)
+        self.assertTrue(truncated)
+        self.assertIsNone(example)
+        rows = [{"description": "five digits", "regex": r"\d{5}"}]
+        examples, truncated_count, dropped = encode_rows(CharTokenizer(), rows, max_length=3)
+        self.assertEqual(examples, [])
+        self.assertEqual(truncated_count, 0)
+        self.assertEqual(dropped, 1)
 
 
 class ScheduleTest(unittest.TestCase):

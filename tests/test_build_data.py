@@ -1,7 +1,9 @@
 import sys
+import tempfile
 import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -91,6 +93,63 @@ class SplitTest(unittest.TestCase):
         for part in subsets.values():
             groups = {r["group_id"] for r in part}
             self.assertEqual(len(part), sum(1 for r in rows if r["group_id"] in groups))
+
+
+class ConversionErrorTest(unittest.TestCase):
+    def structured_dir(self, root, train_body):
+        folder = Path(root) / "structured-regex"
+        folder.mkdir(exist_ok=True)
+        header = "id\tdescription\tspec\tpos\tneg\n"
+        (folder / "train.tsv").write_text(header + train_body, encoding="utf-8")
+        for name in ("dev.tsv", "teste.tsv", "testi.tsv"):
+            (folder / name).write_text(header, encoding="utf-8")
+        return folder
+
+    def test_bad_specs_are_counted_and_other_errors_propagate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.structured_dir(tmp, "1\thello\tnot a spec\ta\tb\n")
+            drops = Counter()
+            with patch.object(build_data, "RAW", Path(tmp)):
+                rows = build_data.load_structured(drops, defaultdict(Counter))
+            self.assertEqual(rows, [])
+            self.assertEqual(drops["parse_failed"], 1)
+
+            self.structured_dir(tmp, "1\thello\tnotcc(star(<a>))\ta\tb\n")
+            drops = Counter()
+            with patch.object(build_data, "RAW", Path(tmp)):
+                rows = build_data.load_structured(drops, defaultdict(Counter))
+            self.assertEqual(rows, [])
+            self.assertEqual(drops["convert_failed"], 1)
+
+            self.structured_dir(tmp, "1\thello\t<num>\ta\tb\n")
+            with patch.object(build_data, "RAW", Path(tmp)), patch.object(
+                build_data, "parse_spec", side_effect=RuntimeError("bug")
+            ):
+                with self.assertRaises(RuntimeError):
+                    build_data.load_structured(Counter(), defaultdict(Counter))
+            with patch.object(build_data, "RAW", Path(tmp)), patch.object(
+                build_data, "to_regex", side_effect=RuntimeError("bug")
+            ):
+                with self.assertRaises(RuntimeError):
+                    build_data.load_structured(Counter(), defaultdict(Counter))
+
+    def test_bad_nlrx_patterns_are_counted_and_other_errors_propagate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "nl-rx-turk"
+            folder.mkdir()
+            (folder / "src.txt").write_text("say hello\n", encoding="utf-8")
+            (folder / "targ.txt").write_text("(\n", encoding="utf-8")
+            drops = Counter()
+            with patch.object(build_data, "RAW", Path(tmp)):
+                rows = build_data.load_nlrx(drops, 10)
+            self.assertEqual(rows, [])
+            self.assertEqual(drops["convert_failed"], 1)
+
+            with patch.object(build_data, "RAW", Path(tmp)), patch.object(
+                build_data, "parse_pattern", side_effect=RuntimeError("bug")
+            ):
+                with self.assertRaises(RuntimeError):
+                    build_data.load_nlrx(Counter(), 10)
 
 
 if __name__ == "__main__":
