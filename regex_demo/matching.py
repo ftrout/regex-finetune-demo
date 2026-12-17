@@ -23,9 +23,9 @@ def compile_timed(pattern):
     """Compile with the `regex` module, which supports match timeouts. Return None on failure."""
     try:
         return regex.compile(pattern)
-    except Exception:
-        # regex.error covers bad syntax; very large repeat counts and deep nesting
-        # can raise other errors. None of them should stop a long evaluation run.
+    except (regex.error, OverflowError, RecursionError, ValueError):
+        # A pattern that cannot be compiled or run. Anything else is a bug and
+        # must not be reported as a timeout.
         return None
 
 

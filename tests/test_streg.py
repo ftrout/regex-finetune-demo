@@ -80,6 +80,18 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(convert_spec("or(<low>,<let>)"), "[A-Za-z]")
         self.assertEqual(convert_spec("star(or(const(<ab>),<x>))"), "(?:ab|x)*")
 
+    def test_notcc_of_a_non_character_raises(self):
+        tree = parse_spec("notcc(star(<a>))")
+        with self.assertRaises(ValueError) as caught:
+            fullmatch_spec(tree, "x")
+        self.assertIn("character", str(caught.exception))
+        with self.assertRaises(ValueError):
+            to_regex(tree)
+        tree = parse_spec("notcc(<ab>)")
+        with self.assertRaises(ValueError) as caught:
+            fullmatch_spec(tree, "b")
+        self.assertIn("one character", str(caught.exception))
+
     def test_unknown_class_tokens_are_reported(self):
         tree = parse_spec("concat(repeat(<vow>,3),<num>)")
         self.assertEqual(literal_tokens(tree), ["<vow>"])

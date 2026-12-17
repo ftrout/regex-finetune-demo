@@ -25,23 +25,37 @@ def build_messages(description, fewshot=None):
     return messages
 
 
-def _strip_wrapper(cleaned):
-    """Remove one layer of label, raw-string prefix, or quotes. Return None if nothing changed."""
+def _strip_label(cleaned):
+    """Remove one leading label such as 'Regex:'. Return None if there is none."""
     lowered = cleaned.lower()
     for prefix in LABEL_PREFIXES:
         if lowered.startswith(prefix):
             return cleaned[len(prefix) :].strip()
-    # Python raw string literal: r"..." or r'...'.
+    return None
+
+
+def _strip_raw_string(cleaned):
+    """Remove one raw-string wrapper, r"..." or r'...', when the quote is not inside.
+
+    Return None if it is not that kind of wrapper. The quotes are part of the pattern
+    when the same quote also appears inside, as in r'"[^"]*"'.
+    """
     if len(cleaned) >= 3 and cleaned[0] in "rR" and cleaned[1] in "'\"" and cleaned[-1] == cleaned[1]:
         inner = cleaned[2:-1]
         if cleaned[1] not in inner:
-            return inner
-    # Matching quotes or backticks. Keep them when the quote also appears inside,
-    # as in "[^"]*", where the quotes are part of the pattern.
+            return inner.strip()
+    return None
+
+
+def _strip_quotes(cleaned):
+    """Remove one matching quote or backtick wrapper. Return None if it should stay.
+
+    Quotes that also appear inside belong to the pattern, as in "[^"]*".
+    """
     if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in QUOTES:
         inner = cleaned[1:-1]
         if cleaned[0] not in inner:
-            return inner
+            return inner.strip()
     return None
 
 
@@ -62,10 +76,19 @@ def extract_regex(text):
         if line:
             cleaned = line
             break
-    # Each pass removes at least one character, so this ends.
+    # Labels can stack. A quoting wrapper is removed at most once, so a pattern
+    # that is itself quoted keeps those quotes: '"quoted"' stays "quoted".
     while True:
-        stripped = _strip_wrapper(cleaned)
+        stripped = _strip_label(cleaned)
         if stripped is None:
             break
-        cleaned = stripped.strip()
-    return cleaned
+        cleaned = stripped
+    raw = _strip_raw_string(cleaned)
+    if raw is not None:
+        return raw
+    quoted = _strip_quotes(cleaned)
+    if quoted is None:
+        return cleaned
+    # One backtick or quote layer may still wrap a raw string: `r'\d{5}'`.
+    raw = _strip_raw_string(quoted)
+    return raw if raw is not None else quoted

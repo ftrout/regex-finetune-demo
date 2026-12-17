@@ -425,13 +425,18 @@ class _SpecMatcher:
             return set(range(pos, len(text) + 1)) - self.ends(node[1], pos)
         if kind == "notcc":
             target = node[1][1] if node[1][0] == "const" else node[1]
+            if target[0] != "lit":
+                raise ValueError("notcc expects a character token")
             token = target[1]
             if token == "<any>":
                 return set()
             if token in CLASS_SETS:
                 chars = CLASS_SETS[token]
             else:
-                chars = frozenset(literal_text(token))
+                text = literal_text(token)
+                if len(text) != 1:
+                    raise ValueError("notcc expects one character")
+                chars = frozenset(text)
             return self._char(pos, lambda ch: ch not in chars)
         raise ValueError(f"unknown node {kind}")
 

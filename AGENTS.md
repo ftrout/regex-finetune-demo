@@ -113,15 +113,15 @@ Commands use v2 unless `--dataset v1` is given.
 - Baseline evaluation finished. Zero-shot everyday all-correct rate is 0.336. Few-shot everyday all-correct rate is 0.414.
 - Fine-tuning is done for 1,000, 3,000 and 6,000 examples. Aggregate results are committed in `results/lora-1000-finetuned-summary.json`, `results/lora-3000-finetuned-summary.json` and `results/lora-6000-finetuned-summary.json`.
 - Evaluation and training code changed after those runs:
-  - `extract_regex` now removes `r"..."` and `Regex:` wrappers, and `compiles()` no longer crashes on huge repeat counts.
+  - `extract_regex` removes at most one quote, backtick, or raw-string wrapper and keeps quotes that belong to the pattern. Rescoring the saved v1 base outputs changed 0 predictions, so this did not lower the base scores. `compiles()` no longer crashes on huge repeat counts.
   - Summaries now carry `all_correct_ci95` (group bootstrap) and `everyday_by_category`.
   - Evaluation batches 32 prompts sorted by length and merges the adapter in memory.
   - `--limit` writes `-limitN` files.
   - Training defaults are now batch 16 x 1, no gradient checkpointing, and cosine schedule with 5% warmup.
-- The committed v1 summaries predate these changes. Next steps:
-  1. Run `--dataset v1 --rescore` for all five runs (needs the local prediction files and `data/test.jsonl`).
-  2. Update the README table and rerun `plot_curve.py --dataset v1`.
-  3. Score `regex-merged` with `--dataset v1` on the GPU.
+- The committed v1 summaries predate the confidence intervals. `--rescore` writes `<stem>-rescored-predictions.jsonl` and `<stem>-rescored-summary.json` and does not overwrite the files it reads. The saved v1 base predictions do not change under wrapper stripping.
+- Next steps:
+  1. Optional: rescore the five v1 runs to attach intervals (needs the local prediction files and `data/test.jsonl`). Do not expect the base rates to move.
+  2. Score `regex-merged` with `--dataset v1` on the GPU.
 - Retraining with the new defaults is optional and would replace the adapters. If you retrain, rerun every fine-tuned evaluation and the merge.
 - The demo script exists at `scripts/demo.py`. It loads `models/base` and a merged model, which `scripts/merge_model.py` creates from the `lora-6000` adapter. It defaults to `models/v2/regex-merged`; use `--dataset v1` for the existing `models/regex-merged`.
 - v2 code is in place. Nothing of v2 has run on real data yet: `build_data.py` was tested only on synthetic raw files, because the raw datasets are not in the repository. Next steps:

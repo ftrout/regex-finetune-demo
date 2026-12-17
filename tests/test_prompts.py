@@ -37,6 +37,15 @@ class ExtractRegexTest(unittest.TestCase):
     def test_quotes_that_belong_to_the_pattern_are_kept(self):
         self.check(r'"[^"]*"', r'"[^"]*"')
         self.check(r"'[^']+'", r"'[^']+'")
+        # The outer pair is the pattern: the same quote also appears inside.
+        self.check('"abc"|"def"', '"abc"|"def"')
+
+    def test_strips_at_most_one_quote_wrapper(self):
+        # One wrapper comes off.
+        self.check(r"'\w+'", r"\w+")
+        # A second wrapper with a different quote belongs to the pattern.
+        self.check("'\"quoted\"'", '"quoted"')
+        self.check("""r'"quoted"'""", '"quoted"')
 
     def test_first_nonempty_line(self):
         self.check("\n\\d{5}\nThis matches five digits.", r"\d{5}")

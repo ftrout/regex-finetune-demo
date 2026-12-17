@@ -12,7 +12,7 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from regex_demo.jsonl import load_jsonl, write_jsonl
+from regex_demo.jsonl import load_jsonl, write_jsonl, write_text
 from regex_demo.matching import score_strings
 from regex_demo.metrics import build_summary
 from regex_demo.paths import BASE_MODEL, add_dataset_argument, data_dir, models_dir, results_dir
@@ -120,6 +120,23 @@ def score_rows(test_rows, raw_outputs):
     return records
 
 
+def missing_split_message(split_path, dataset):
+    """Name the command that builds a missing split. build_data.py writes v2 only."""
+    command = ".venv/bin/python scripts/build_data.py"
+    if dataset == "v2":
+        return f"missing {split_path}; run {command}"
+    return (
+        f"missing {split_path}; {command} writes only data/v2/. "
+        "It does not build the v1 split."
+    )
+
+
+def refuse_same_file(dest, source):
+    """Stop if dest is the file rescore just read, including via a symlink."""
+    if dest == source or (dest.exists() and source.exists() and os.path.samefile(dest, source)):
+        raise SystemExit(f"--rescore refuses to overwrite its input {source}")
+
+
 def load_previous_outputs(path, test_rows):
     """Raw model outputs from an earlier run, in test-set order."""
     if not path.exists():
@@ -158,7 +175,12 @@ def main():
     parser.add_argument(
         "--rescore",
         action="store_true",
-        help="skip generation: re-extract and rescore the raw outputs in the existing predictions file (CPU only)",
+        help=(
+            "skip generation: re-extract and rescore the raw outputs in "
+            "<stem>-predictions.jsonl (CPU only). Writes "
+            "<stem>-rescored-predictions.jsonl and <stem>-rescored-summary.json "
+            "and does not modify the files it reads"
+        ),
     )
     add_dataset_argument(parser)
     args = parser.parse_args()
@@ -167,7 +189,7 @@ def main():
         raise SystemExit("v1 has no dev split; use --dataset v2 for dev evaluation")
     split_path = data_dir(args.dataset) / f"{args.split}.jsonl"
     if not split_path.exists():
-        raise SystemExit(f"missing {split_path}; build the {args.dataset} data first")
+        raise SystemExit(missing_split_message(split_path, args.dataset))
     test_rows = load_jsonl(split_path)
     if args.limit:
         test_rows = test_rows[: args.limit]
@@ -179,15 +201,22 @@ def main():
     if args.limit:
         # Keep quick partial runs away from the full-run files.
         stem += f"-limit{args.limit}"
-    predictions_path = results / f"{stem}-predictions.jsonl"
-    summary_path = results / f"{stem}-summary.json"
+    source_predictions = results / f"{stem}-predictions.jsonl"
+    source_summary = results / f"{stem}-summary.json"
 
     if args.rescore:
-        raw_outputs = load_previous_outputs(predictions_path, test_rows)
+        raw_outputs = load_previous_outputs(source_predictions, test_rows)
         generation = None
-        if summary_path.exists():
-            generation = json.loads(summary_path.read_text(encoding="utf-8")).get("generation")
+        if source_summary.exists():
+            generation = json.loads(source_summary.read_text(encoding="utf-8")).get("generation")
+        # A different name, and not a symlink to the file just read.
+        predictions_path = results / f"{stem}-rescored-predictions.jsonl"
+        summary_path = results / f"{stem}-rescored-summary.json"
+        refuse_same_file(predictions_path, source_predictions)
+        refuse_same_file(summary_path, source_summary)
     else:
+        predictions_path = source_predictions
+        summary_path = source_summary
         fewshot = None
         if args.mode == "few-shot":
             fewshot = json.loads((data_dir(args.dataset) / "fewshot.json").read_text(encoding="utf-8"))
@@ -219,8 +248,13 @@ def main():
         "generation": generation,
     }
     results.mkdir(parents=True, exist_ok=True)
-    write_jsonl(predictions_path, records)
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    summary_text = json.dumps(summary, indent=2) + "\n"
+    if args.rescore:
+        write_jsonl(predictions_path, records, follow_symlinks=False)
+        write_text(summary_path, summary_text, follow_symlinks=False)
+    else:
+        write_jsonl(predictions_path, records)
+        summary_path.write_text(summary_text, encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
 

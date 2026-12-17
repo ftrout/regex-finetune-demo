@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from regex_demo.matching import fullmatch, score_strings, validate_example
+from regex_demo.matching import compile_timed, fullmatch, score_strings, validate_example
 
 
 class MatchingTest(unittest.TestCase):
@@ -26,6 +26,14 @@ class MatchingTest(unittest.TestCase):
         scored = score_strings("(", ["a"], ["b"])
         self.assertFalse(scored["compiles"])
         self.assertEqual(scored["string_accuracy"], 0.0)
+
+    def test_compile_timed_rejects_bad_patterns_and_lets_other_errors_out(self):
+        self.assertIsNone(compile_timed("("))
+        self.assertIsNone(compile_timed("a{1,4294967295}"))
+        self.assertIsNone(compile_timed("(" * 2000 + "a" + ")" * 2000))
+        # A programming error must not look like a pattern that timed out.
+        with self.assertRaises(TypeError):
+            compile_timed(None)
 
     def test_score_huge_repeat_does_not_raise(self):
         # `re` raises OverflowError, not re.error, for this. It must count as not

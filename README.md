@@ -51,7 +51,7 @@ These are **v1** results. All runs were scored on the same held-out v1 test set 
 - `mean_string_accuracy`: average share of an example's strings that the predicted regex classifies correctly.
 - `all_correct_ci95`: a 95% bootstrap interval for `all_correct_rate`. It resamples whole pattern groups, because descriptions of the same pattern share their test strings. With 84 NL-RX-Turk examples an interval is about ±10 points wide, so small differences between runs may be noise.
 
-The figures below were produced before the regex extraction fix and the confidence intervals were added. To update the summary files from the saved model outputs, run `scripts/evaluate.py --dataset v1 --rescore` for each run (see [Train and evaluate](#train-and-evaluate)).
+The rates below are the committed v1 summaries. Rescoring the saved v1 base outputs changed 0 predictions, so stripping answer wrappers did not lower the base model's score. Those summaries do not include `all_correct_ci95`. `--rescore` writes `<stem>-rescored-predictions.jsonl` and `<stem>-rescored-summary.json` and does not modify the files it reads.
 
 | Run | Everyday compile | Everyday all-correct | Everyday mean string | Academic compile | Academic all-correct | Academic mean string | Source file |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -172,7 +172,7 @@ Evaluation:
 - `--model` takes `base`, or an adapter or full model folder in the dataset's models folder (`models/v2/` or, for v1, `models/`), such as `lora-6000` or `regex-merged`.
 - Each run writes `<model>-<mode>-predictions.jsonl` and `<model>-<mode>-summary.json` to the dataset's results folder (`results/v2/` or, for v1, `results/`).
 - A `--split dev` run adds `-dev` to those names, and a `--limit N` run adds `-limitN`, so neither overwrites a full test result.
-- `--rescore` skips the model: it re-extracts the regex from each saved raw output and scores it again. Use it after a change to extraction or scoring.
+- `--rescore` skips the model: it re-extracts the regex from each saved raw output and scores it again. It writes `<stem>-rescored-predictions.jsonl` and `<stem>-rescored-summary.json`, and does not modify the predictions file or summary it reads. Use it after a change to extraction or scoring.
 
 `plot_curve.py` reads the summaries and writes `learning_curve.png` to the same folder. It has an everyday panel and an academic panel, with interval bars when the summaries have them.
 
@@ -194,7 +194,7 @@ The Gradio demo binds to `127.0.0.1:7860` with sharing and analytics off. Reach 
 | `regex_demo/` | Everyday data generator, dataset converters, prompt and extraction, matching and scoring, summary statistics, training helpers |
 | `scripts/` | Data build, model download, training, evaluation, plotting, merge, demo |
 | `tests/` | Unit tests for extraction, scoring, summary statistics, training helpers, both converters, near-miss strings and the split (CPU only) |
-| `data/` | v1 few-shot set and split manifest, and the same for v2 in `data/v2/` (tracked); raw downloads and JSONL splits (ignored) |
+| `data/` | v1 few-shot set and split manifest (tracked). v2's few-shot file and split manifest are not committed; `scripts/build_data.py` writes them under `data/v2/`. Raw downloads and JSONL splits are ignored |
 | `results/` | v1 results; v2 results in `results/v2/`. Each has data-validation counts, one aggregate summary per evaluation run (`*-summary.json`: compile rate, all-correct rate and mean per-string accuracy by split), and the learning-curve chart. Per-example prediction files (`*-predictions.jsonl`) are written locally by evaluation but are gitignored and not committed. |
 | `models/`, `logs/` | Local only, ignored. v2 adapters and merged model go in `models/v2/` |
 | `AGENTS.md` | Working notes for coding agents (GPU job rules, data rules, offline requirement) |
