@@ -50,11 +50,29 @@ def draw_panel(ax, results, split, title):
     return {"scores": scores, "intervals": [ci for _, ci in tuned], **refs}
 
 
+def missing_summaries(results, dataset):
+    """Commands for the summaries the plot needs but cannot find."""
+    flag = "" if dataset == "v2" else f" --dataset {dataset}"
+    needed = [("base-zero-shot", "--model base --mode zero-shot"), ("base-few-shot", "--model base --mode few-shot")]
+    needed += [(f"lora-{size}-finetuned", f"--model lora-{size} --mode finetuned") for size in SIZES]
+    return [
+        f".venv/bin/python scripts/evaluate.py{flag} {args}"
+        for name, args in needed
+        if not (results / f"{name}-summary.json").exists()
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser()
     add_dataset_argument(parser)
     args = parser.parse_args()
     results = results_dir(args.dataset)
+    missing = missing_summaries(results, args.dataset)
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} of the summaries the plot needs are missing from {results}. Run:\n  "
+            + "\n  ".join(missing)
+        )
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharey=True)
     printed = {"dataset": args.dataset, "sizes": SIZES}

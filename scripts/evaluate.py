@@ -12,7 +12,7 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from regex_demo.jsonl import load_jsonl, write_jsonl, write_text
+from regex_demo.jsonl import SymlinkRefused, load_jsonl, write_jsonl, write_text
 from regex_demo.matching import score_strings
 from regex_demo.metrics import build_summary
 from regex_demo.paths import BASE_MODEL, add_dataset_argument, data_dir, models_dir, results_dir
@@ -131,10 +131,22 @@ def missing_split_message(split_path, dataset):
     )
 
 
-def refuse_same_file(dest, source):
-    """Stop if dest is the file rescore just read, including via a symlink."""
-    if dest == source or (dest.exists() and source.exists() and os.path.samefile(dest, source)):
-        raise SystemExit(f"--rescore refuses to overwrite its input {source}")
+def refuse_overwriting_inputs(outputs, inputs, refuse_symlinks):
+    """Stop before writing anything if an output is, or points at, a file this run reads.
+
+    Every output is compared with every input, not only its own counterpart, and
+    by inode, so a hard link (for example a summary linked to the test split) is
+    caught as well as a symlink. With refuse_symlinks, any symlinked output stops
+    the run, whatever it points at.
+    """
+    for dest in outputs:
+        if refuse_symlinks and dest.is_symlink():
+            raise SystemExit(f"--rescore refuses to write through the symlink {dest}; remove it and rerun")
+        if not dest.exists():
+            continue
+        for source in inputs:
+            if source.exists() and os.path.samefile(dest, source):
+                raise SystemExit(f"refusing to write {dest}: it is the same file as the input {source}")
 
 
 def load_previous_outputs(path, test_rows):
@@ -196,6 +208,10 @@ def main():
 
     results = results_dir(args.dataset)
     stem = f"{args.model}-{args.mode}"
+    if not args.merge_adapter:
+        # An unmerged adapter can generate slightly different answers in bf16,
+        # so its results get their own files.
+        stem += "-nomerge"
     if args.split != "test":
         stem += f"-{args.split}"
     if args.limit:
@@ -212,15 +228,20 @@ def main():
         # A different name, and not a symlink to the file just read.
         predictions_path = results / f"{stem}-rescored-predictions.jsonl"
         summary_path = results / f"{stem}-rescored-summary.json"
-        refuse_same_file(predictions_path, source_predictions)
-        refuse_same_file(summary_path, source_summary)
+        refuse_overwriting_inputs(
+            [predictions_path, summary_path], [split_path, source_predictions, source_summary], refuse_symlinks=True
+        )
     else:
         predictions_path = source_predictions
         summary_path = source_summary
         fewshot = None
+        fewshot_path = data_dir(args.dataset) / "fewshot.json"
+        refuse_overwriting_inputs([predictions_path, summary_path], [split_path, fewshot_path], refuse_symlinks=False)
         if args.mode == "few-shot":
-            fewshot = json.loads((data_dir(args.dataset) / "fewshot.json").read_text(encoding="utf-8"))
+            fewshot = json.loads(fewshot_path.read_text(encoding="utf-8"))
         model_path, adapter = resolve_model(args.model, args.dataset)
+        if adapter is None and not args.merge_adapter:
+            raise SystemExit(f"--no-merge-adapter applies only to a LoRA adapter; {args.model} is a full model")
         tokenizer, model = load_model(model_path, adapter, args.merge_adapter)
         prompts = [
             tokenizer.apply_chat_template(
@@ -250,8 +271,12 @@ def main():
     results.mkdir(parents=True, exist_ok=True)
     summary_text = json.dumps(summary, indent=2) + "\n"
     if args.rescore:
-        write_jsonl(predictions_path, records, follow_symlinks=False)
-        write_text(summary_path, summary_text, follow_symlinks=False)
+        try:
+            write_jsonl(predictions_path, records, follow_symlinks=False)
+            write_text(summary_path, summary_text, follow_symlinks=False)
+        except SymlinkRefused as error:
+            # A symlink appeared after the check above; nothing it points at was touched.
+            raise SystemExit(f"--rescore {error.strerror}; remove it and rerun") from None
     else:
         write_jsonl(predictions_path, records)
         summary_path.write_text(summary_text, encoding="utf-8")

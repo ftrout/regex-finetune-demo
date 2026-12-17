@@ -171,7 +171,7 @@ Evaluation:
 - Each predicted regex is scored against the example's positive and negative strings, with a full-string match and a 0.25 s timeout per string.
 - It reports the compile rate, the all-correct rate (every string right) with its 95% interval, and the mean per-string accuracy. These are split into everyday, academic, StructuredRegex and NL-RX-Turk, plus the everyday all-correct rate per category.
 - Prompts are generated in batches of 32 (`--batch-size`), sorted by length.
-- A LoRA adapter is merged into the base weights in memory before generation (`--no-merge-adapter` keeps it separate).
+- A LoRA adapter is merged into the base weights in memory before generation. `--no-merge-adapter` keeps it separate and adds `-nomerge` to the result file names, because unmerged bf16 generation can give slightly different answers.
 - Batched bf16 generation can change a small number of greedy outputs compared with the earlier batch size of 4.
 - `--model` takes `base`, or an adapter or full model folder in the dataset's models folder (`models/v2/` or, for v1, `models/`), such as `lora-6000` or `regex-merged`.
 - Each run writes `<model>-<mode>-predictions.jsonl` and `<model>-<mode>-summary.json` to the dataset's results folder (`results/v2/` or, for v1, `results/`).

@@ -5,6 +5,10 @@ import json
 import os
 
 
+class SymlinkRefused(OSError):
+    """A write with follow_symlinks=False found a symlink at the destination."""
+
+
 def load_jsonl(path):
     rows = []
     with path.open(encoding="utf-8") as handle:
@@ -27,7 +31,7 @@ def _open_write(path, follow_symlinks):
         fd = os.open(os.fspath(path), flags, 0o644)
     except OSError as error:
         if error.errno in (errno.ELOOP, errno.EEXIST):
-            raise OSError(error.errno, f"refusing to follow symlink {path}", os.fspath(path)) from error
+            raise SymlinkRefused(error.errno, f"refusing to write through the symlink {path}", os.fspath(path)) from error
         raise
     return os.fdopen(fd, "w", encoding="utf-8")
 

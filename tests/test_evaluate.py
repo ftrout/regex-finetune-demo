@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -32,16 +33,17 @@ def prediction(raw):
 
 
 class RescoreTest(unittest.TestCase):
-    def run_rescore(self, data, results):
+    def run_rescore(self, data, results, model=("base", "zero-shot"), extra=()):
         argv = [
             "evaluate.py",
             "--dataset",
             "v1",
             "--model",
-            "base",
+            model[0],
             "--mode",
-            "zero-shot",
+            model[1],
             "--rescore",
+            *extra,
         ]
         with (
             patch.object(evaluate, "data_dir", lambda dataset: data),
@@ -104,6 +106,63 @@ class RescoreTest(unittest.TestCase):
 
             self.assertEqual(real.read_bytes(), original_pred)
             self.assertEqual(real_summary.read_bytes(), original_summary)
+
+    def make_dirs(self, tmp):
+        root = Path(tmp)
+        data = root / "data"
+        results = root / "results"
+        data.mkdir()
+        results.mkdir()
+        write_jsonl(data / "test.jsonl", [ROW])
+        return data, results
+
+    def test_rescore_refuses_a_hard_link_to_any_input(self):
+        # The rescored summary is a hard link to the test split; the rescored
+        # predictions are a hard link to the source summary. Neither input may change.
+        for output_name, input_name in [
+            ("base-zero-shot-rescored-summary.json", "data/test.jsonl"),
+            ("base-zero-shot-rescored-predictions.jsonl", "results/base-zero-shot-summary.json"),
+        ]:
+            with self.subTest(output=output_name), tempfile.TemporaryDirectory() as tmp:
+                data, results = self.make_dirs(tmp)
+                write_jsonl(results / "base-zero-shot-predictions.jsonl", [prediction(r"\d{5}")])
+                (results / "base-zero-shot-summary.json").write_text("{}\n", encoding="utf-8")
+                target = Path(tmp) / input_name
+                os.link(target, results / output_name)
+                before = target.read_bytes()
+                with self.assertRaises(SystemExit) as caught:
+                    self.run_rescore(data, results)
+                self.assertIn("same file as the input", str(caught.exception))
+                self.assertEqual(target.read_bytes(), before)
+                # The check runs before anything is written.
+                if output_name.endswith("summary.json"):
+                    self.assertFalse((results / "base-zero-shot-rescored-predictions.jsonl").exists())
+
+    def test_symlinked_output_gives_a_clear_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, results = self.make_dirs(tmp)
+            write_jsonl(results / "base-zero-shot-predictions.jsonl", [prediction(r"\d{5}")])
+            elsewhere = Path(tmp) / "elsewhere.json"
+            elsewhere.write_text("keep\n", encoding="utf-8")
+            (results / "base-zero-shot-rescored-summary.json").symlink_to(elsewhere)
+            with self.assertRaises(SystemExit) as caught:
+                self.run_rescore(data, results)
+            self.assertIn("symlink", str(caught.exception))
+            self.assertEqual(elsewhere.read_text(encoding="utf-8"), "keep\n")
+            self.assertFalse((results / "base-zero-shot-rescored-predictions.jsonl").exists())
+
+    def test_unmerged_adapter_runs_use_their_own_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, results = self.make_dirs(tmp)
+            write_jsonl(results / "lora-1000-finetuned-predictions.jsonl", [prediction("x")])
+            # Only the merged run exists, so a --no-merge-adapter rescore must not use it.
+            with self.assertRaises(SystemExit) as caught:
+                self.run_rescore(data, results, ("lora-1000", "finetuned"), ["--no-merge-adapter"])
+            self.assertIn("lora-1000-finetuned-nomerge-predictions.jsonl", str(caught.exception))
+            write_jsonl(results / "lora-1000-finetuned-nomerge-predictions.jsonl", [prediction(r"\d{5}")])
+            self.run_rescore(data, results, ("lora-1000", "finetuned"), ["--no-merge-adapter"])
+            self.assertTrue((results / "lora-1000-finetuned-nomerge-rescored-summary.json").exists())
+            self.assertFalse((results / "lora-1000-finetuned-rescored-summary.json").exists())
 
     def test_missing_split_names_the_build_command(self):
         with tempfile.TemporaryDirectory() as tmp:
