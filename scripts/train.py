@@ -76,10 +76,15 @@ def main():
     parser.add_argument("--schedule", choices=["cosine", "constant"], default="cosine")
     parser.add_argument("--warmup-ratio", type=float, default=0.05)
     parser.add_argument("--max-length", type=int, default=384)
+    # Measured on the 24 GB RTX 4090 with --train-size 1000: 16 x 1 peaks at 14.35 GiB with
+    # checkpointing and runs out of memory without it, as does 8 x 2. Without
+    # checkpointing only 4 x 4 fits (16.24 GiB peak).
     parser.add_argument(
         "--gradient-checkpointing",
-        action="store_true",
-        help="trade speed for memory; only needed if a larger batch runs out of GPU memory",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="recompute activations to save GPU memory (default: on). "
+        "--no-gradient-checkpointing is faster but fits on a 24 GB card only with --batch-size 4 --grad-accum 4",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     add_dataset_argument(parser)

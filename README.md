@@ -155,12 +155,16 @@ Training and evaluation share the same prompt (`regex_demo/prompts.py`): a syste
 Training:
 
 - Each example is tokenized once. The prompt and the answer are tokenized separately, and only the answer tokens carry a loss.
-- The default micro-batch is 16 with no gradient accumulation and no gradient checkpointing. That is the same effective batch as the earlier 4 x 4 runs. If it runs out of GPU memory, add `--gradient-checkpointing`, or use `--batch-size 8 --grad-accum 2`.
+- The default micro-batch is 16 with no gradient accumulation, which is the same effective batch as the earlier 4 x 4 runs, with gradient checkpointing on.
+- Measured peaks on the 24 GB RTX 4090 (`--train-size 1000`):
+  - 16 x 1 with checkpointing: 14.35 GiB, the default.
+  - 8 x 2 with checkpointing: 11.17 GiB.
+  - Without checkpointing (`--no-gradient-checkpointing`), only `--batch-size 4 --grad-accum 4` fits: 16.24 GiB. 16 x 1 and 8 x 2 both run out of memory.
 - The learning rate warms up over the first 5% of steps and then follows a cosine decay (`--schedule constant` turns this off).
 - `--seed N` trains a repeat run into `models/v2/lora-<size>-seed<N>`.
 - With a dev split, the dev loss is printed after each epoch.
 - Each adapter folder gets a `train_config.json` with the arguments, step counts and per-epoch training and dev losses.
-- The earlier runs used `--batch-size 4 --grad-accum 4 --schedule constant --gradient-checkpointing`. Their last accumulation window was also scaled down; that is now fixed.
+- The earlier runs used `--batch-size 4 --grad-accum 4 --schedule constant` with checkpointing. Their last accumulation window was also scaled down; that is now fixed.
 
 Evaluation:
 
