@@ -23,7 +23,12 @@ def _add(patterns, regex, positives, negatives, descriptions, category):
     )
 
 
-def build_everyday(seed=13):
+def build_everyday(seed=13, filler=0):
+    """Everyday patterns. `filler` caps the synthetic H<n> hex tokens added at the end.
+
+    v1 padded the set to 1,300 patterns with those tokens, which made them about half
+    of all everyday patterns. v2 adds none by default.
+    """
     rng = random.Random(seed)
     patterns = []
 
@@ -1219,9 +1224,10 @@ def build_everyday(seed=13):
         seen.add(item["regex"])
         unique.append(item)
 
-    # If still short of 1,300, add prefixed hex tokens.
+    # Optional filler: prefixed hex tokens, at most `filler` of them.
+    target = len(unique) + filler
     extra_index = 0
-    while len(unique) < 1300:
+    while len(unique) < target:
         width = 4 + (extra_index % 8)
         prefix = "H" + str(extra_index)
         regex = rf"{prefix}[0-9A-F]{{{width}}}"
@@ -1247,11 +1253,11 @@ def build_everyday(seed=13):
             break
 
     rng.shuffle(unique)
-    return unique[:1300] if len(unique) > 1300 else unique
+    return unique
 
 
-def everyday_examples(seed=13):
-    patterns = build_everyday(seed)
+def everyday_examples(seed=13, filler=0):
+    patterns = build_everyday(seed, filler=filler)
     examples = []
     for index, pattern in enumerate(patterns):
         pattern_id = f"everyday-{index:04d}"

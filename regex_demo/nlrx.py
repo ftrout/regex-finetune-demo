@@ -221,12 +221,8 @@ def match_ends(node, text, pos, budget):
             ends = part_ends if ends is None else ends & part_ends
         return ends or set()
     if kind == "complement":
-        ends = set()
-        for end in range(pos, len(text) + 1):
-            inner = match_ends(node[1], text, pos, budget)
-            if end not in inner:
-                ends.add(end)
-        return ends
+        inner = match_ends(node[1], text, pos, budget)
+        return {end for end in range(pos, len(text) + 1) if end not in inner}
     if kind == "repeat":
         return match_repeat(node, text, pos, budget)
     raise ParseError(f"unknown node {kind}")
@@ -245,8 +241,9 @@ def match_repeat(node, text, pos, budget):
             return
         for nxt in match_ends(child, text, current, budget):
             if nxt == current:
-                if count + 1 >= low:
-                    ends.add(nxt)
+                # The child can match the empty string here, so the remaining
+                # repetitions up to `low` can all be empty: current is an end.
+                ends.add(nxt)
                 continue
             state = (nxt, count + 1)
             if state in seen:
@@ -279,14 +276,16 @@ def to_python(node):
     if kind == "any":
         return "."
     if kind == "class":
-        body = "".join(escape_class_char(ch) for ch in sorted(node[1]))
+        body = class_body(node[1])
         if node[2]:
             return "[^" + body + "]"
         return "[" + body + "]"
     if kind == "boundary":
         return r"\b"
     if kind == "concat":
-        return "".join(wrap(part) for part in node[1])
+        # Every other node kind is already safe inside a sequence: unions,
+        # intersections and complements come back as (?:...) groups.
+        return "".join(to_python(part) for part in node[1])
     if kind == "union":
         return "(?:" + "|".join(to_python(part) for part in node[1]) + ")"
     if kind == "intersect":
@@ -321,9 +320,27 @@ def to_python(node):
 
 
 def wrap(node):
-    if node[0] in {"lit", "any", "class", "boundary"}:
+    """The node as one unit that can take a quantifier."""
+    if node[0] in {"lit", "any", "class", "boundary", "union", "intersect", "complement"}:
         return to_python(node)
     return "(?:" + to_python(node) + ")"
+
+
+def class_body(chars):
+    """Inside of a character class, with runs of three or more written as ranges."""
+    codes = sorted(ord(ch) for ch in chars)
+    parts = []
+    i = 0
+    while i < len(codes):
+        j = i
+        while j + 1 < len(codes) and codes[j + 1] == codes[j] + 1:
+            j += 1
+        if j - i >= 2:
+            parts.append(escape_class_char(chr(codes[i])) + "-" + escape_class_char(chr(codes[j])))
+        else:
+            parts.extend(escape_class_char(chr(code)) for code in codes[i : j + 1])
+        i = j + 1
+    return "".join(parts)
 
 
 def escape_class_char(ch):
@@ -334,6 +351,45 @@ def escape_class_char(ch):
 
 def convert_pattern(text):
     return to_python(parse_pattern(text))
+
+
+SAMPLE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+
+
+def sample_string(node, rng, extra_repeats=3):
+    """Build a string that often matches node, by walking the pattern.
+
+    Intersections, complements and word boundaries are not sampled exactly, so
+    every sample must still be checked with fullmatch_brics.
+    """
+    kind = node[0]
+    if kind in {"empty", "boundary"}:
+        return ""
+    if kind == "lit":
+        return node[1]
+    if kind == "any":
+        return rng.choice(SAMPLE_ALPHABET)
+    if kind == "class":
+        chars, negated = node[1], node[2]
+        if negated:
+            pool = [ch for ch in SAMPLE_ALPHABET if ch not in chars] or ["!"]
+        else:
+            pool = sorted(chars)
+        return rng.choice(pool)
+    if kind == "concat":
+        return "".join(sample_string(part, rng, extra_repeats) for part in node[1])
+    if kind == "union":
+        return sample_string(rng.choice(node[1]), rng, extra_repeats)
+    if kind == "intersect":
+        return sample_string(rng.choice(node[1]), rng, extra_repeats)
+    if kind == "complement":
+        return "".join(rng.choice(SAMPLE_ALPHABET) for _ in range(rng.randint(0, 8)))
+    if kind == "repeat":
+        _, child, low, high = node
+        top = low + extra_repeats if high is None else min(high, low + extra_repeats)
+        count = rng.randint(low, top)
+        return "".join(sample_string(child, rng, extra_repeats) for _ in range(count))
+    raise ParseError(f"unknown node {kind}")
 
 
 def pattern_alphabet(text):

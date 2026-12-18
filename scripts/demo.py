@@ -1,5 +1,6 @@
 """Local Gradio demo comparing the base model with the fine-tuned model."""
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -16,10 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from regex_demo.matching import compiles, fullmatch
+from regex_demo.paths import BASE_MODEL, add_dataset_argument, models_dir
 from regex_demo.prompts import build_messages, extract_regex
 
-BASE = ROOT / "models" / "base"
-MERGED = ROOT / "models" / "regex-merged"
 HOST = "127.0.0.1"
 PORT = 7860
 
@@ -39,9 +39,8 @@ def load_one(path):
     return tokenizer, model
 
 
-print("loading local models", flush=True)
-BASE_TOKENIZER, BASE_MODEL = load_one(BASE)
-TUNED_TOKENIZER, TUNED_MODEL = load_one(MERGED)
+# Filled in by main() before the app starts.
+MODELS = {}
 
 
 def generate(tokenizer, model, description):
@@ -83,8 +82,8 @@ def match_lines(pattern, text):
 def run_demo(description, test_strings):
     if not description or not description.strip():
         return "", "", "Enter a description.", "Enter a description."
-    base_regex = generate(BASE_TOKENIZER, BASE_MODEL, description)
-    tuned_regex = generate(TUNED_TOKENIZER, TUNED_MODEL, description)
+    base_regex = generate(*MODELS["base"], description)
+    tuned_regex = generate(*MODELS["tuned"], description)
     return (
         base_regex,
         tuned_regex,
@@ -112,8 +111,22 @@ def build_app():
     return app
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser()
+    add_dataset_argument(parser)
+    parser.add_argument("--model", default="regex-merged", help="merged model folder in the dataset's models folder")
+    args = parser.parse_args()
+    merged = models_dir(args.dataset) / args.model
+    if not merged.exists():
+        raise SystemExit(f"missing {merged}; run merge_model.py --dataset {args.dataset} first")
+    print("loading local models", flush=True)
+    MODELS["base"] = load_one(BASE_MODEL)
+    MODELS["tuned"] = load_one(merged)
     print("Open the demo through an SSH tunnel:")
     print("ssh -L 7860:127.0.0.1:7860 <user>@<host>")
     print("Then visit http://127.0.0.1:7860")
     build_app().launch(server_name=HOST, server_port=PORT, share=False, inbrowser=False)
+
+
+if __name__ == "__main__":
+    main()

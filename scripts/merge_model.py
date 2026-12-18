@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -12,20 +13,25 @@ from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "models" / "base"
+sys.path.insert(0, str(ROOT))
+
+from regex_demo.paths import BASE_MODEL, add_dataset_argument, models_dir
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--adapter", default="lora-6000")
-    parser.add_argument("--output", default="models/regex-merged")
+    parser.add_argument("--adapter", default="lora-6000", help="adapter folder in the dataset's models folder")
+    parser.add_argument("--output", default="regex-merged", help="output folder name in the dataset's models folder")
+    add_dataset_argument(parser)
     args = parser.parse_args()
 
-    adapter = ROOT / "models" / args.adapter
-    output = ROOT / args.output
-    tokenizer = AutoTokenizer.from_pretrained(BASE, local_files_only=True)
+    adapter = models_dir(args.dataset) / args.adapter
+    output = models_dir(args.dataset) / args.output
+    if not adapter.exists():
+        raise SystemExit(f"missing adapter {adapter}")
+    tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
-        BASE,
+        BASE_MODEL,
         local_files_only=True,
         dtype=torch.bfloat16,
         device_map="cpu",

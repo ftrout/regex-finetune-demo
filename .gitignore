@@ -4,6 +4,7 @@ __pycache__/
 .cache/
 data/raw/
 data/*.jsonl
+data/v2/*.jsonl
 models/
 logs/
 *.log
@@ -12,3 +13,7 @@ wandb/
 
 # Local dataset files (keep out of git)
 results/*-predictions.jsonl
+results/v2/*-predictions.jsonl
+# Quick partial runs from evaluate.py --limit
+results/*-limit*-summary.json
+results/v2/*-limit*-summary.json
