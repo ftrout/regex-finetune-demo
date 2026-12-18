@@ -117,7 +117,7 @@ Commands use v2 unless `--dataset v1` is given.
   - Summaries now carry `all_correct_ci95` (group bootstrap) and `everyday_by_category`.
   - Evaluation batches 32 prompts sorted by length and merges the adapter in memory.
   - `--limit` writes `-limitN` files.
-  - Training defaults are now batch 16 x 1, no gradient checkpointing, and cosine schedule with 5% warmup.
+  - Training defaults are now batch 4 x 4 with gradient checkpointing on (effective batch 16), and cosine schedule with 5% warmup.
 - The committed v1 summaries predate the confidence intervals. `--rescore` writes `<stem>-rescored-predictions.jsonl` and `<stem>-rescored-summary.json` and does not overwrite the files it reads. The saved v1 base predictions do not change under wrapper stripping.
 - Next steps:
   1. Optional: rescore the five v1 runs to attach intervals (needs the local prediction files and `data/test.jsonl`). Do not expect the base rates to move.

@@ -69,17 +69,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--train-size", type=int, required=True, choices=[1000, 3000, 6000])
     parser.add_argument("--epochs", type=int, default=3)
-    # 16 x 1 keeps the effective batch of the earlier 4 x 4 runs with fewer, fuller steps.
-    parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--grad-accum", type=int, default=1)
+    # 4 x 4 keeps the effective batch of 16 and fits a 24 GB RTX 4090.
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--schedule", choices=["cosine", "constant"], default="cosine")
     parser.add_argument("--warmup-ratio", type=float, default=0.05)
     parser.add_argument("--max-length", type=int, default=384)
     parser.add_argument(
         "--gradient-checkpointing",
-        action="store_true",
-        help="trade speed for memory; only needed if a larger batch runs out of GPU memory",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="trade speed for memory; on by default so training fits a 24 GB RTX 4090 "
+        "(--no-gradient-checkpointing turns it off)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     add_dataset_argument(parser)

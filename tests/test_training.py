@@ -1,3 +1,4 @@
+import ast
 import sys
 import unittest
 from pathlib import Path
@@ -100,6 +101,34 @@ class ScheduleTest(unittest.TestCase):
     def test_unknown_schedule(self):
         with self.assertRaises(ValueError):
             lr_factor(0, 0, 10, "linear")
+
+
+class TrainDefaultsTest(unittest.TestCase):
+    """scripts/train.py imports torch, so its defaults are read from the syntax tree."""
+
+    def defaults(self):
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "scripts" / "train.py").read_text())
+        found = {}
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+            ):
+                for keyword in node.keywords:
+                    if keyword.arg == "default":
+                        found[node.args[0].value] = keyword.value
+        return found
+
+    def test_defaults_fit_a_24gb_card_with_effective_batch_16(self):
+        defaults = self.defaults()
+        batch = ast.literal_eval(defaults["--batch-size"])
+        accum = ast.literal_eval(defaults["--grad-accum"])
+        self.assertEqual(batch * accum, 16)
+        self.assertLessEqual(batch, 4)
+        self.assertIs(ast.literal_eval(defaults["--gradient-checkpointing"]), True)
 
 
 if __name__ == "__main__":
